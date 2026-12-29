@@ -687,7 +687,7 @@ tracked independently.
 ### Passes, inputs, and parameters
 
 A `ShaderProgram` contains 1–8 ordered passes. Each declares WGSL source,
-a diagnostic label, two inputs (the subtree, a solid color, or an earlier pass), a resolution
+a diagnostic label, two inputs (subtree, backdrop, solid color, or earlier pass), a resolution
 divisor of 1, 2, 4, 8, or 16, and up to 32 parameters.
 `ShaderEffect.parameters` supplies matching values for each pass. Supported
 types are `Float`, `Uint`, `Vec2`, and `Vec4`; floats must be finite.
@@ -705,10 +705,23 @@ inside the primitive’s local layout rectangle, with filtered edges and
 transparency outside. A solid input uses the full backing pixel density for
 its edge and `input0_pixel_size()`, even when pass output is downsampled.
 Passes can mix a color with `ShaderInput::Pass(n)` or `ShaderInput::Subtree`.
-If no pass requests `Subtree`, WGPU skips the source texture, rasterization,
+If no pass requests `Subtree` or `Backdrop`, WGPU skips the source texture, rasterization,
 and capture attachments. The renderer only uses the inputs declared in the
 recipe. Descendants still supply their usual hit and native coverage geometry.
 Provide child paint or an authored CPU fallback for a CPU renderer.
+
+A leaf primitive can use `inputs: [ShaderInput::Backdrop; 2]` to read GPU
+artwork painted earlier in the same canvas. Pax replays that artwork within
+the primitive's projected bounds plus `outset`, reusing the capture while
+its inputs stay unchanged. Keep foreground content in separate draws.
+A backdrop program cannot also request `Subtree`. Separate render layers,
+native text and controls are outside the capture. See
+[Liquid Glass](compositing-effects.md#liquid-glass) for a built-in use.
+
+To filter across canvases on the Web GPU renderer, a primitive can also
+offer a [compositor effect](primitives.md#web-compositor-backdrops).
+It can back a flat viewport overlay or move with a Scroller that directly
+hosts the native surface. Other placements keep the WGSL backdrop shader.
 
 Coordinates are local logical pixels. `sample_input0(p)` and
 `sample_input1(p)` sample the declared inputs,

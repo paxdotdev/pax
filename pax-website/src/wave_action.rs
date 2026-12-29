@@ -1,7 +1,7 @@
 use crate::SiteTheme;
 use pax_kit::*;
 
-/// A pooled surface for a link with a slotted label or a native button.
+/// A link or native button with a solid white or dark glass face.
 /// The native button's click bubbles to the caller.
 #[pax]
 #[file("wave_action.pax")]

@@ -6,9 +6,6 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
     <ImportSettings>
         <SiteTheme light_mode={self.light_mode} />
     </ImportSettings>
-    if self.track_snippet >= 1.0 {
-        <EventBlocker width=100% height=100%/>
-    }
     <Stacker id=hero_content x=50% y={(24 + (self.content_height > 0 ? Math::max(0, @viewport.height - self.content_height) * 0.5 : 0))px}
         width={self.compact ? (100% - 48px) : 88%} autosize=true autosize_x=false autosize_y=true
         direction={self.compact ? StackerDirection::Vertical : StackerDirection::Horizontal} gutter={self.compact ? 32px : 6%} 
@@ -28,7 +25,7 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
                         @button_click=self.replay_logo/>
                 }
                 <SiteLogo id=hero_logo
-                    opacity={1.0 - self.lift_logo} transform={HeroSection::lift(self.lift_logo, 14.0)} light_mode={self.light_mode} class="hero_sweep" width=100% height=100% progress={self.logo_progress}
+                    light_mode={self.light_mode} class="hero_sweep" width=100% height=100% progress={self.logo_progress}
                     radiance_enabled={self.radiance_enabled}
                     @viewport_proximity_change=self.logo_visibility/>
                 </Group>
@@ -50,14 +47,14 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
             </Stacker>
             <Stacker width=100% height=56px direction=StackerDirection::Horizontal gutter=12px>
                 <GlassAction id=hero_start
-                    opacity={1.0 - self.lift_start} transform={HeroSection::lift(self.lift_start, 10.0)} light_mode={self.light_mode} width=100% height=100% label="Get Started" url="https://docs.pax.dev/getting-started/" primary=true/>
+                    light_mode={self.light_mode} width=100% height=100% label="Get Started" url="https://docs.pax.dev/getting-started/" primary=true/>
                 <GlassAction id=hero_github
-                    opacity={1.0 - self.lift_github} transform={HeroSection::lift(self.lift_github, 10.0)} light_mode={self.light_mode} width=100% height=100% label="GitHub" url="https://github.com/paxdotdev/pax" github=true/>
+                    light_mode={self.light_mode} width=100% height=100% label="GitHub" url="https://github.com/paxdotdev/pax" github=true/>
             </Stacker>
             // Match the footer's CLI reservation until the snippet measures.
             // Otherwise the first warm shelf can be a whole snippet too high.
             <GetStarted id=hero_snippet
-                opacity={1.0 - self.lift_snippet} transform={HeroSection::lift(self.lift_snippet, 8.0)} light_mode={self.light_mode} width=100%
+                light_mode={self.light_mode} width=100%
                 height={self.get_started_height > 0 ? (self.get_started_height)px : 128px} ai=false placement="hero"
                 content_height=bind:self.get_started_height/>
         </Stacker>
@@ -87,7 +84,6 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
 }
 
 // Clock 400 (80%) is the top of the snippet reaching the viewport edge.
-// The two CTAs start separately but share an exit edge.
 @timeline departure {
     duration: 500,
     playhead: {self.exit_playhead},
@@ -97,9 +93,6 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
         track_declare: { 0%: 0, Hold, 11%: 0, Linear, 39%: 1, }
         track_ship: { 0%: 0, Hold, 18%: 0, Linear, 47%: 1, }
         track_website: { 0%: 0, Hold, 25%: 0, Linear, 55%: 1, }
-        track_start: { 0%: 0, Hold, 30%: 0, Linear, 65%: 1, }
-        track_github: { 0%: 0, Hold, 36%: 0, Linear, 65%: 1, }
-        track_snippet: { 0%: 0, Hold, 52%: 0, Linear, 100%: 1, }
     }
 }
 

@@ -1,13 +1,15 @@
 use crate::{
-    copy_fade::ReadingArea, heart_seal::HeartSeal, letter_card::LetterCard,
+    heart_seal::HeartSeal, letter_card::LetterCard, reading_area::ReadingArea,
     site_theme::ReducedMotion, Acrostic, SiteTheme,
 };
 use pax_kit::math::Point2;
 use pax_kit::*;
 
+pub mod aquarium;
 mod fish;
 mod paper;
 pub mod paper_faces;
+use crate::open_source_section::aquarium::{AquariumArt, AquariumPart};
 use crate::open_source_section::paper_faces::{PaperFaces, Stationery};
 
 pub(crate) const HEIGHT_SOURCE: &str = "letter_card";
@@ -197,7 +199,7 @@ pub(crate) fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (us
     let field = width.max(0.0);
     let (columns, art) = Acrostic::fit_four_rows(field, height);
     let clear_sides = field * (1.0 - 2.0 / columns as f64);
-    // At phone widths reserve a gutter without squeezing the script.
+    // At phone widths reserve a gutter without squeezing the heading.
     let minimum = (field - 40.).clamp(0., 390.);
     let panel = clear_sides.clamp(minimum, 640.0);
     // The source drawer can leave the artwork narrower than the site's nav.

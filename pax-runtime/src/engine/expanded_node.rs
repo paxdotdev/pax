@@ -555,6 +555,12 @@ pub struct ExpandedNode {
     pub content_measurement_bound: Cell<bool>,
     #[cfg(feature = "shaders")]
     pub(crate) shader_effect_bound: Cell<bool>,
+    // A backing draws behind the children without capturing or replacing them.
+    // It belongs to this occurrence, not the instance shared by a repeat.
+    #[cfg(feature = "shaders")]
+    shader_backing: Cell<bool>,
+    #[cfg(feature = "shaders")]
+    pub(crate) compositor_backing: Cell<bool>,
     /// Cached update traversal state. Structural effects mark ancestors dirty when child
     /// ownership changes; the update pass clears this for subtrees with no remaining
     /// imperative update work.
@@ -1093,6 +1099,55 @@ impl ExpandedNode {
             .is_some_and(|owner| owner.local_geometry)
     }
 
+    #[doc(hidden)]
+    #[inline]
+    pub fn has_shader_backing(&self) -> bool {
+        #[cfg(feature = "shaders")]
+        return self.shader_backing.get();
+        #[cfg(not(feature = "shaders"))]
+        false
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn has_compositor_backing(&self) -> bool {
+        #[cfg(feature = "shaders")]
+        return self.compositor_backing.get();
+        #[cfg(not(feature = "shaders"))]
+        false
+    }
+
+    #[inline]
+    pub(crate) fn has_canvas_drawing(&self) -> bool {
+        !self.has_compositor_backing()
+            && (self.has_shader_backing() || borrow!(self.instance_node).has_canvas_drawing())
+    }
+
+    #[inline]
+    pub(crate) fn uses_canvas_layer(&self) -> bool {
+        !self.has_compositor_backing()
+            && (self.has_shader_backing()
+                || borrow!(self.instance_node).base().flags().layer == Layer::Canvas)
+    }
+
+    /// Publish an optional shader backing for a layout-only primitive. A live
+    /// switch changes its position in the draw order and surface replay index.
+    #[doc(hidden)]
+    #[cfg(feature = "shaders")]
+    pub fn set_shader_backing(&self, context: &RuntimeContext, active: bool) {
+        if self.shader_backing.replace(active) == active {
+            return;
+        }
+        context.mark_occlusion_dirty_for_node(self.id.to_u32());
+        if !active {
+            let layer = self.occlusion.get().render_layer_id;
+            context.invalidate_scene_geometry(self.id.to_u32());
+            context.clear_canvas_node_dirty(&self.id);
+            context.enqueue_canvas_node_removal(layer, self.id.to_u32());
+            context.set_canvas_dirty(layer);
+        }
+    }
+
     fn suppresses_native_presentation(&self) -> bool {
         self.is_render_source() && borrow!(self.instance_node).base().flags().layer == Layer::Native
     }
@@ -1585,6 +1640,10 @@ impl ExpandedNode {
             content_measurement_bound: Cell::new(false),
             #[cfg(feature = "shaders")]
             shader_effect_bound: Cell::new(false),
+            #[cfg(feature = "shaders")]
+            shader_backing: Cell::new(false),
+            #[cfg(feature = "shaders")]
+            compositor_backing: Cell::new(false),
             subtree_requires_non_reactive_update: Cell::new(true),
             projected_children_changed: LocalProperty::default(),
             slot_projection_changed: LocalProperty::default(),
@@ -2930,7 +2989,7 @@ impl ExpandedNode {
     ) {
         let layer = self.occlusion.get().render_layer_id;
         context.set_canvas_dirty(layer);
-        if borrow!(self.instance_node).base().flags().layer == Layer::Canvas {
+        if self.uses_canvas_layer() {
             if queue_retained_removal {
                 context.enqueue_canvas_node_removal(layer, self.id.to_u32());
             }
@@ -4427,12 +4486,18 @@ impl ExpandedNode {
             if self.instance_started.replace(false) {
                 borrow!(self.instance_node).handle_unmount(&self, context);
             }
+            #[cfg(feature = "shaders")]
+            if self.compositor_backing.replace(false) {
+                context.enqueue_native_message(pax_message::NativeMessage::CompositorSurfaceDelete(
+                    self.id.to_u32(),
+                ));
+            }
             self.run_lifecycle_handlers_for_key("unmount", context);
             context.deferred.discard_surface(self.id.to_u32());
 
-            if !self.is_render_source()
-                && self.instance_node.borrow().base().flags().layer == Layer::Canvas
-            {
+            if !self.is_render_source() && self.uses_canvas_layer() {
+                #[cfg(feature = "shaders")]
+                self.shader_backing.set(false);
                 context.enqueue_canvas_node_removal(
                     self.occlusion.get().render_layer_id,
                     self.id.to_u32(),

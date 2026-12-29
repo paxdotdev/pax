@@ -52,6 +52,8 @@ pub struct Acrostic {
     pub hue: Property<usize>,
     pub phase_ms: Property<f64>,
     pub _visible: Property<bool>,
+    #[pax(rust)]
+    edge_only: bool,
     pub _last_ms: Property<f64>,
 }
 
@@ -112,6 +114,8 @@ impl Acrostic {
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
         self._visible.set_if_neq(event.current.is_in_viewport());
+        self.edge_only =
+            !crate::reading_area::ReadingArea::from_context(ctx).intersects(event.current);
         self._last_ms.set(ctx.elapsed_time_millis() as f64);
     }
 
@@ -135,9 +139,9 @@ impl Acrostic {
     }
 
     fn sample_at(&mut self, now: f64, paused: bool) {
-        // Hold the idle light while scrolling. Always finish a spin or
-        // honour a queued tap, even during the scroll's settling period.
-        if paused && !self.moving.get() && self.queued_taps == 0 {
+        // Hold the idle light while scrolling or when just a strip is visible.
+        // Always finish a spin or honour a queued tap.
+        if (paused || self.edge_only) && !self.moving.get() && self.queued_taps == 0 {
             self._last_ms.set(now);
         } else {
             self.advance_to(now);
@@ -388,6 +392,22 @@ mod tests {
                 assert_eq!(AcrosticRow::position(slot, grid.phases.get()[row]), landing_column(1, columns) as f64);
             }
         }
+    }
+
+    #[test]
+    fn a_strip_under_the_aquarium_waits_for_the_reader_but_still_accepts_spins() {
+        use crate::scroll_story::{proximity_at, with_scroll_context};
+        with_scroll_context(|ctx, _| {
+            let mut grid = mounted_grid(4);
+            grid.visibility(ctx, proximity_at(820., 800.));
+            grid.sample_at(500., false);
+            assert_eq!(grid.phase_ms.get(), 0.);
+            grid.wind();
+            grid.sample_at(750., false);
+            assert_eq!(grid.phase_ms.get(), 250.);
+            grid.visibility(ctx, proximity_at(650., 800.));
+            assert!(!grid.edge_only);
+        });
     }
 
     #[test]

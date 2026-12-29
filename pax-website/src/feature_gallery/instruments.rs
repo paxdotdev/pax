@@ -49,7 +49,7 @@ pub struct MoonFinder {
 #[file("feature_gallery/ticket_punch.pax")]
 pub struct TicketPunch {
     pub light_mode: Property<bool>,
-    pub position: Property<f64>,
+    pub stop_index: Property<f64>,
     pub press: Property<f64>,
     pub selected: Property<usize>,
     pub count: Property<usize>,

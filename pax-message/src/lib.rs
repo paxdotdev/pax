@@ -64,6 +64,9 @@ pub enum NativeMessage {
     GlassSurfaceCreate(AnyCreatePatch),
     GlassSurfaceUpdate(GlassSurfacePatch),
     GlassSurfaceDelete(u32),
+    CompositorSurfaceCreate(AnyCreatePatch),
+    CompositorSurfaceUpdate(CompositorSurfacePatch),
+    CompositorSurfaceDelete(u32),
     ScrollerCreate(AnyCreatePatch),
     ScrollerUpdate(ScrollerPatch),
     ScrollerDelete(u32),
@@ -98,6 +101,7 @@ impl NativeMessage {
             | Self::ButtonCreate(p)
             | Self::PhotoPickerCreate(p)
             | Self::GlassSurfaceCreate(p)
+            | Self::CompositorSurfaceCreate(p)
             | Self::ScrollerCreate(p) => p.id,
             Self::TextDelete(id)
             | Self::FrameDelete(id)
@@ -113,6 +117,7 @@ impl NativeMessage {
             | Self::ButtonDelete(id)
             | Self::PhotoPickerDelete(id)
             | Self::GlassSurfaceDelete(id)
+            | Self::CompositorSurfaceDelete(id)
             | Self::ScrollerDelete(id) => *id,
             Self::TextUpdate(p) => p.id,
             Self::FrameUpdate(p) => p.id,
@@ -128,6 +133,7 @@ impl NativeMessage {
             Self::ButtonUpdate(p) => p.id,
             Self::PhotoPickerUpdate(p) => p.id,
             Self::GlassSurfaceUpdate(p) => p.id,
+            Self::CompositorSurfaceUpdate(p) => p.id,
             Self::ScrollerUpdate(p) => p.id,
             Self::NativeMaskUpdate(p) => p.id,
             Self::ImageLoad(_)
@@ -777,6 +783,46 @@ pub struct AppleLiquidGlassPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tint: Option<ColorMessage>,
     pub variant: String,
+}
+
+/// A normalized offset field sampled over a compositor surface's local bounds.
+/// Each row holds interleaved X and Y bytes, left to right starting at the top.
+/// A channel displaces a sample by `scale * (channel / 255 - 0.5)` logical pixels.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DisplacementMap {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    #[serde(with = "serde_bytes")]
+    pub rg: Vec<u8>,
+}
+
+/// Backdrop operations sent together when the visual recipe changes.
+#[derive(Debug, Serialize)]
+pub struct CompositorEffectPatch {
+    pub blur: f32,
+    pub saturation: f32,
+    pub tint: [f32; 4],
+    pub edge_light: f32,
+    // Absent reuses the previous field. Explicit null removes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub displacement: Option<Option<DisplacementMap>>,
+}
+
+/// A non-interactive, rounded backdrop painted before the node's foreground.
+#[derive(Default, Debug, Serialize)]
+pub struct CompositorSurfacePatch {
+    pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_frame: Option<Option<u32>>,
+    pub z_index: Option<i32>,
+    pub transform: Option<Vec<f64>>,
+    pub size_x: Option<f64>,
+    pub size_y: Option<f64>,
+    pub opacity: Option<f64>,
+    pub corner_radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<CompositorEffectPatch>,
 }
 
 #[cfg_attr(debug_assertions, derive(Debug))]

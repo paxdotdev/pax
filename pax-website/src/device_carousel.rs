@@ -1,11 +1,16 @@
 use crate::{
-    copy_fade::ReadingArea, showcase_device::ShowcaseDevice, site_theme::ReducedMotion, SiteTheme,
+    reading_area::ReadingArea, showcase_device::ShowcaseDevice, site_theme::ReducedMotion,
+    SiteTheme,
 };
 use pax_kit::*;
 use rand::seq::SliceRandom;
 
 const DEVICES: usize = 7;
 const SLOT_MS: f64 = 3200. / 0.85;
+const MAX_SCROLL_SPEED: f64 = 7.5;
+// Take half of native travel, smoothing across sparse momentum samples.
+const SCROLL_GAIN: f64 = 0.5;
+const SCROLL_RESPONSE_MS: f64 = 65.;
 const STAGGER: f64 = 0.28;
 // A centered mobile screen hides both neighbors. Enter a fraction of a
 // slot before center so the preceding enclosure can descend alongside it.
@@ -60,6 +65,8 @@ struct Orbit {
     delays: [f64; 3],
     stagger_phase: f64,
     previous_x: f64,
+    // Signed contribution in multiples of the autoplay rate.
+    scroll_speed: f64,
 }
 
 impl Orbit {
@@ -77,15 +84,32 @@ impl Orbit {
         ease(((progress - self.delays[lane]) / (1. - STAGGER)).clamp(0., 1.))
     }
 
-    fn tick(&mut self, x: f64, stride: f64, autoplay_ms: f64) {
-        let dx = x - self.previous_x;
+    fn tick(&mut self, x: f64, stride: f64, dt: f64, playing: bool, still: bool) {
+        let travel = (x - self.previous_x) / stride;
         self.previous_x = x;
-        // Native travel (including momentum) replaces the clock for this
-        // frame only. The next idle frame continues at the same phase.
-        let slots = if dx != 0. {
-            dx / stride
+        let slots = if still {
+            // Posters have no clock. A swipe must still reach the next example.
+            self.scroll_speed = 0.;
+            travel
+        } else if dt > 0. {
+            // The native pane supplies both drag and momentum. Filter only
+            // its contribution, so zero deltas coast smoothly back to idle.
+            let base = if playing { 1. } else { 0. };
+            let input = travel * SCROLL_GAIN * SLOT_MS / dt;
+            let response = -(-dt / SCROLL_RESPONSE_MS).exp_m1();
+            let change = (input - self.scroll_speed) * response;
+            // Integrate the exponential over the frame, including the tail
+            // between samples. Limit both travel and stored speed so a large
+            // fling cannot leave a queue of devices to catch up on release.
+            let mean = base + input - change * SCROLL_RESPONSE_MS / dt;
+            self.scroll_speed = (self.scroll_speed + change)
+                .clamp(-MAX_SCROLL_SPEED - base, MAX_SCROLL_SPEED - base);
+            if self.scroll_speed.abs() < 1e-6 {
+                self.scroll_speed = 0.;
+            }
+            mean.clamp(-MAX_SCROLL_SPEED, MAX_SCROLL_SPEED) * dt / SLOT_MS
         } else {
-            autoplay_ms / SLOT_MS
+            0.
         };
         self.phase = (self.phase + slots).rem_euclid(DEVICES as f64);
     }
@@ -283,6 +307,7 @@ impl DeviceCarousel {
         self.active.set_if_neq(false);
         self.playing.set_if_neq(false);
         self.entrance = 0.;
+        self.orbit.scroll_speed = 0.;
     }
 
     pub fn update(&mut self, ctx: &NodeContext) {
@@ -312,7 +337,7 @@ impl DeviceCarousel {
         // Replenish the native range only when mounting or at its far
         // edges. Moving the pane and its contents together leaves phase intact.
         if self.active.get() {
-            self.orbit.tick(x, stride, if playing { dt } else { 0. });
+            self.orbit.tick(x, stride, dt, playing, still);
         }
         if !self.active.get() || (x - SCROLL_CENTER).abs() > SCROLL_CENTER - 4096. {
             self.scroll_x.set_if_neq(SCROLL_CENTER);
@@ -472,19 +497,82 @@ mod tests {
     }
 
     #[test]
-    fn native_scroll_overrides_only_the_frames_that_move() {
+    fn fast_swipes_are_time_limited_in_both_directions_without_catch_up() {
+        for hz in [30, 60, 120] {
+            for stride in [320., 540.] {
+                let mut orbit = Orbit::default();
+                let dt = 1000. / hz as f64;
+                for frame in 1..=hz {
+                    orbit.tick(2. * frame as f64 * stride, stride, dt, true, false);
+                }
+                let cap = MAX_SCROLL_SPEED * 1000. / SLOT_MS;
+                assert!((orbit.phase - cap).abs() < 1e-12);
+                orbit.tick(0., stride, dt, true, false);
+                let reversed = cap - MAX_SCROLL_SPEED * dt / SLOT_MS;
+                assert!((orbit.phase - reversed).abs() < 1e-12);
+                // Whatever distance the browser covered, the residual
+                // impulse can never exceed one time constant at full speed.
+                for _ in 0..hz {
+                    orbit.tick(0., stride, dt, true, false);
+                }
+                let idle = reversed + 1000. / SLOT_MS;
+                let max_tail = (1. + MAX_SCROLL_SPEED) * SCROLL_RESPONSE_MS / SLOT_MS;
+                assert!((orbit.phase - (idle - max_tail)).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn reverse_momentum_bridges_sparse_samples_then_eases_through_zero() {
         let mut orbit = Orbit::default();
-        let stride = 400.;
-        orbit.tick(-100., stride, 30.);
-        assert_eq!(orbit.phase, 6.75);
-        orbit.tick(-125., stride, 20.);
-        assert_eq!(orbit.phase, 6.6875);
-        orbit.tick(-125., stride, SLOT_MS / 64.);
-        assert_eq!(orbit.phase, 6.703125);
-        orbit.tick(75., stride, 16.);
-        assert_eq!(orbit.phase, 0.203125);
-        orbit.tick(75., stride, 0.);
-        assert_eq!(orbit.phase, 0.203125);
+        let dt = 1000. / 120.;
+        for frame in 0..60 {
+            let previous = orbit.phase;
+            orbit.tick(-30. * (1 + frame / 5) as f64, 400., dt, true, false);
+            assert!(distance(0, orbit.phase) > distance(0, previous));
+        }
+        let mut previous_speed = orbit.scroll_speed + 1.;
+        for _ in 0..108 {
+            let before = orbit.phase;
+            orbit.tick(orbit.previous_x, 400., dt, true, false);
+            let speed = (orbit.phase - before) * SLOT_MS / dt;
+            assert!(speed > previous_speed && speed < 1.);
+            previous_speed = speed;
+        }
+        assert!(previous_speed > 0.999);
+    }
+
+    #[test]
+    fn unsaturated_native_travel_is_independent_of_sample_and_render_rate() {
+        for hz in [30, 60, 120] {
+            for playing in [true, false] {
+                let mut orbit = Orbit::default();
+                let dt = 1000. / hz as f64;
+                // A half-slot over one second, sampled at 30 Hz.
+                for frame in 1..=hz {
+                    let x = (frame * 30 / hz) as f64 * 6.;
+                    orbit.tick(x, 360., dt, playing, false);
+                }
+                for _ in 0..hz {
+                    orbit.tick(180., 360., dt, playing, false);
+                }
+                let idle = if playing { 2000. / SLOT_MS } else { 0. };
+                assert!((orbit.phase - idle - 0.5 * SCROLL_GAIN).abs() < 1e-7);
+                let stopped = orbit.phase;
+                orbit.tick(240., 360., 0., playing, false);
+                assert_eq!(orbit.phase, stopped);
+            }
+        }
+    }
+
+    #[test]
+    fn poster_swipes_keep_direct_travel_without_autoplay() {
+        let mut orbit = Orbit::default();
+        orbit.tick(-300., 400., 16., false, true);
+        orbit.tick(-300., 400., 16., false, true);
+        assert_eq!(orbit.phase, 6.25);
+        orbit.tick(100., 400., 16., false, true);
+        assert_eq!(orbit.phase, 0.25);
     }
 
     #[test]
@@ -523,7 +611,7 @@ mod tests {
         ring.showing.set(true);
         assert!(ring.advance_entrance(240., false, true));
         assert_eq!(heights(&ring.orbit, ring.entrance), midway);
-        ring.orbit.tick(360., 400., 0.);
+        ring.orbit.tick(360., 400., 16., false, false);
         assert_eq!(heights(&ring.orbit, ring.entrance), midway);
         assert!(ring.advance_entrance(480., false, true));
         assert_eq!(ring.entrance, 1.);
@@ -536,7 +624,7 @@ mod tests {
     fn constant_speed_across_the_seam() {
         let mut orbit = Orbit::default();
         for i in 1..=4 * (DEVICES + 1) {
-            orbit.tick(0., 400., SLOT_MS / 4.);
+            orbit.tick(0., 400., SLOT_MS / 4., true, false);
             assert_eq!(orbit.phase, (i % (4 * DEVICES)) as f64 / 4.);
         }
     }

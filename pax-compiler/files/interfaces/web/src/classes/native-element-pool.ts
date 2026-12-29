@@ -55,6 +55,7 @@ import { EventBlockerUpdatePatch } from "./messages/event-blocker-update-patch";
 import { NavigationPatch } from "./messages/navigation-patch";
 import { navigateBrowser } from "../utils/navigation";
 import { NativeImageUpdatePatch } from "./messages/native-image-update-patch";
+import { CompositorSurface, type CompositorSurfacePatch } from "./compositor-surface";
 import { NativeVideo, type NativeVideoPatch } from "./native-video";
 import { YoutubeVideoUpdatePatch } from "./messages/youtube-video-update-patch";
 import { SetCursorPatch } from "./messages/set-cursor-patch";
@@ -119,6 +120,7 @@ export class NativeElementPool {
     private layerCanvasBasisCache = new Map<number, string>();
     layers: RenderLayerManager;
     private nodesLookup = new Map<number, HTMLElement>();
+    private compositorSurfaces = new Map<number, CompositorSurface>();
     private nativeVideos = new Map<number, NativeVideo>();
     private wheelRegions?: WheelRegions;
     private scrollerHosts = new Map<number, ScrollerDomHosts>();
@@ -371,6 +373,7 @@ export class NativeElementPool {
         this.layers.disposeMaskImages();
         for (const video of this.nativeVideos.values()) video.dispose();
         this.nativeVideos.clear();
+        this.compositorSurfaces.clear();
         this.wheelRegions?.dispose();
         this.wheelRegions = undefined;
         if (this.mount != null) {
@@ -677,6 +680,32 @@ export class NativeElementPool {
             parent!.removeChild(oldNode);
             this.forgetNativeElement(id);
         }
+    }
+
+    compositorSurfaceCreate({id, parentFrame, renderLayerId}: AnyCreatePatch) {
+        if (id == null || renderLayerId == null) throw new Error("Missing compositor surface id or render layer");
+        const leaf: HTMLDivElement = this.objectManager.getFromPool(DIV);
+        leaf.setAttribute("class", NATIVE_LEAF_CLASS);
+        leaf.setAttribute("pax_id", String(id));
+        this.compositorSurfaces.set(id, new CompositorSurface(leaf));
+        this.layers.addElement(leaf, parentFrame, renderLayerId);
+        this.nodesLookup.set(id, leaf);
+    }
+
+    compositorSurfaceUpdate(patch: CompositorSurfacePatch) {
+        const surface = this.compositorSurfaces.get(patch.id)!;
+        const {leaf} = surface;
+        this.applyLeafPlacement(leaf, {parentFrame: patch.parent_frame, zIndex: patch.z_index});
+        updateCommonProps(leaf, patch, leaf);
+        surface.update(patch);
+    }
+
+    compositorSurfaceDelete(id: number) {
+        const surface = this.compositorSurfaces.get(id);
+        if (!surface) return;
+        surface.leaf.remove();
+        this.compositorSurfaces.delete(id);
+        this.forgetNativeElement(id);
     }
 
     nativeVideoCreate(patch: AnyCreatePatch) {
@@ -5745,8 +5774,7 @@ function applyTextStyle(textContainer: HTMLElement, textElem: HTMLElement, style
     }
 }
 
-function updateCommonProps(leaf: HTMLElement, patch: any) {
-    let elem = leaf!.firstChild as any;
+function updateCommonProps(leaf: HTMLElement, patch: any, elem = leaf.firstChild as HTMLElement) {
     // Handle size_x and size_y
     if (patch.size_x != null) {
         elem!.style.width = patch.size_x + "px";

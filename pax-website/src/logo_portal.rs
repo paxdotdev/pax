@@ -16,7 +16,9 @@ pub(crate) fn hero_departure(progress: f64) -> f64 {
 }
 
 pub(crate) fn nav_reveal(progress: f64) -> f64 {
-    segment(progress, 0.30, 0.55)
+    // Give the island most of the departure to slide in. Its foreground
+    // first needs a scrolling surface as it crosses the top edge.
+    segment(progress, 0.10, 0.55)
 }
 
 pub(crate) fn nav_entry(progress: f64) -> f64 {
@@ -44,6 +46,7 @@ mod tests {
     fn edge_crossings_overlap_but_nav_retreat_waits_for_its_logo() {
         assert!(hero_departure(0.47) < 1.0);
         assert!(nav_entry(0.47) > 0.0);
+        assert!(nav_reveal(0.30) > 0.0);
         assert_eq!(nav_reveal(0.55), 1.0);
         assert!(nav_entry(0.55) < 0.08);
         assert_eq!(nav_entry(0.30), 0.0);

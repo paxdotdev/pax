@@ -323,11 +323,11 @@ The [black sateen curtain](../examples/fixtures/curtain-panel/README.md) fills
 the hero behind the logo, headline, actions and install snippet, down to the
 bottom rule. The space below the install snippet matches the 62px gap from
 the CTA buttons to the top of the snippet box. The hero's `LightFrame` contains
-the cloth and the glass buttons.
+the cloth and the buttons.
 A neutral strip light follows the logo's reveal and idle sweep across the hero.
 The 900px strip sits 340px above the stage with a 2300px falloff radius so
-several cloth folds catch it at once. The source tab uses a neutral pool surface
-in dark mode and a dark fill in light mode. Its refractive rim is disabled.
+several cloth folds catch it at once. The View Source tab is solid white
+in dark mode and dark glass in light mode.
 The `.hero_sweep` settings bind the same artwork-space position and brightness
 to both components. The curtain maps that position onto its own width and height,
 while the logo uses it directly for its `Radiance` projection. The GPU cloth pass
@@ -371,8 +371,7 @@ selection centered over the button. The heading stays centered as the selection 
 The paragraph and its selection grow from the same centerline. At the column
 width the selection grows downward and each wrapped line stays centered.
 The layout reserves all three rows from the start. Once the paragraph is
-complete, the button’s water effect mounts as the button begins drawing from
-its upper-left corner. The label appears letter by letter.
+complete, the white button begins drawing from its upper-left corner. The label appears letter by letter.
 On GPU, “Add some glass bricks and lights.” reveals the
 [glass-bricks fixture](../examples/fixtures/glass-bricks/README.md) with dim
 roaming backlights. “Encourage engagement” fades away with the composer.
@@ -403,40 +402,35 @@ on departure and drives the toolkit reveal.
 including reflow when the source drawer opens. The device ring turns on
 its own clock and never changes the measured chapter height.
 
-The hero, footer, navigation and announcement buttons have pill-shaped pool-floor
-faces without a refractive rim. The centered GET NOTIFIED button keeps its
-white surface in both themes and opens Stay in the loop. Hovering or holding
-a touch raises wave amplitude on that button alone,
-from 1.0 to 2.2 on light faces, or from 0.18 to 0.4 on dark faces.
-The dark face blends its reflections halfway back into the ink at full hover;
-the light floor eases from `#EEEEEE` to `#BEBEBE` so white crests stand out.
-Neither treatment dims the label. Leaving or releasing restores the resting
-paint and amplitude. Wave speed and density stay constant. The hero swaps the
-light and dark faces in light mode.
-In dark mode the View Source tabs use a pool surface at density 1.70.
-In light mode they use a solid fill. Both themes leave the rim disabled.
+On GPU the hero swaps solid white and blue-black Liquid Glass buttons
+with the theme. Get Started in the dark navigation island, Read the guide
+on the setup panel and GET NOTIFIED stay white. An opaque gradient keeps
+the white face bright over moving artwork and shades the lower edge.
+Hovering or holding a touch darkens the white face and brightens the dark
+tint. The labels and GitHub icon pass pointer hits to the link in `WaveAction`.
+CPU rendering and the embedded blog header keep the painted fallback.
 
-The website supplies the pointer light and one shared 30 Hz clock for
-the waves and the sticky logo's 12-second light sweep.
-During page scrolling, a manual swipe through the feature gallery, or
-active iPhone device-carousel animation, the water faces, sticky
-logo light, animated gallery studies, acrostic's idle light and footer
-curtain hold their current phase. They resume from that phase 150 ms
-after motion stops. This leaves drawing time for arriving tiles.
-The gallery's automatic movement does not pause them.
-Reduced motion freezes the waves and sticky logo light while the pointer light can still move.
-Each water face uses one half-resolution
-GPU pass. The projected rectangle or path
-supplies the shape, with labels and hit targets above it. The Get Started
-and GitHub labels and icon pass pointer hits through to the link inside
-`WaveAction`. This keeps hover and activation continuous across the face,
-including when the navigation returns after scrolling. CPU rendering uses
-the painted face. The standalone blog header keeps its painted fallback.
+View Source uses the same white fill or dark `source_tab_glass_tint`.
+The pointed edge folds into a notch when the viewer opens. The native
+button owns the label, keyboard focus and activation.
+
+The sticky logo's 12-second light sweep samples a 30 Hz clock.
+During page scrolling, a manual swipe through the feature gallery or
+active iPhone device-carousel animation, the sticky logo light, animated
+gallery studies, acrostic's idle light and footer curtain hold their current
+phase. They resume 150 ms after motion stops. The gallery's automatic
+movement does not pause them. Reduced motion freezes the sticky logo
+light while the pointer light can still move.
 The GitHub icon's official source is
 recorded alongside the asset in `assets/branding/`.
-The island has a thin themed outline and no gradient overlay. Foreground surface ordering
-for a future soft edge is tracked in
-[PAX-1041](https://linear.app/paxdev/issue/PAX-1041/support-independently-ordered-foreground-compositor-surfaces).
+On the Web GPU path the navigation island, language and device cards,
+love letter and Get Started panel all use clear glass. The navigation island
+uses half the charcoal tint of the cards so more of the page shows through.
+The cards compensate for the shader’s reserved share of transmitted light.
+The glass sits in an island-sized, non-scrolling pane above the page. The
+foreground pane keeps the logo and links out of the browser’s backdrop filter.
+The cards fit the rounded Frame. At the rim a narrow reflection lets
+more of the backdrop color through the tint, as it does on dark buttons.
 Living Quilt remains independently runnable in `examples/living-quilt/`; neither
 it nor the `pax-logo` harness is a website dependency. Cargo dependency paths
 and favicon paths are relative to this manifest; Rust `include_str!` paths are
@@ -449,8 +443,8 @@ offscreen. The nav slides down, and its finished-logo twin enters from the left,
 rocking level and shrinking to nav size. The two edge crossings overlap slightly;
 scrolling back reverses the same choreography. `logo_portal.rs` defines the shared
 phase ranges. No node or shader capture transfers between canvas contexts.
-The [hero](src/hero_section.rs) computes the lift from the stationary home's
-layout, page scroll and the portal's departure. A separate `ctx.watch` docks
+The [hero](src/hero_section.rs) uses the stationary home to measure how
+far the logo needs to travel. A separate `ctx.watch` docks
 the logo when its home reaches the nav boundary. Returning requires more
 than 24px of clearance, so a small reversal keeps the logo docked.
 If the compact home already overlaps the future nav, departure waits for 32px of
@@ -590,6 +584,9 @@ recycling its slot into another card. Cards keep their positions outside
 the requested window; they wrap only when another occurrence is needed near
 the viewport. Leaving overscan does not immediately move a trailing card to the
 far end of the loop, avoiding needless geometry churn on quick reversals.
+The desktop rail prepares glass and cards for up to 7,000 px of native
+scrolling in either direction before the next layout update. Compact
+layouts retain a 3,750 px margin to limit the number of glass surfaces.
 On web, a loop recenter changes the finite native pane's origin and scroll
 position together; the content-space viewport, cards, and painted tile coordinates
 stay put. This avoids replacing the whole visible band at a loop boundary.
@@ -795,15 +792,16 @@ that separate snapshot with `python3 scripts/sync-docs-examples.py`.
 
 On desktop the [device carousel](src/device_carousel.pax) fills the right
 75% of the section. The text occupies a third of the width starting at the
-page gutter. The left and right fades cover 30% and 8.5% of the stage,
+page gutter. Its [charcoal panel](src/charcoal_panel.pax) extends 2% of the
+section width past the text on each side. The left and right fades cover 30% and 8.5% of the stage,
 respectively, in front of the full sweep of the laptop decks. The fades
 and step buttons stay fixed to the stage as the devices scroll. The fades
 use `LayoutRole::Breakout` to keep the gallery at the same scroll position
 when the carousel mounts and unmounts.
 
 On mobile the full-width stage sits between the heading and paragraphs,
-with no gradient bands. The text fade follows the entire stack, including
-the space for the devices. While the red-button demo is open, the mobile
+in front of a single inset card with no gradient bands. While the pink
+Demo button's example is open, the mobile
 stage keeps tracking proximity but releases its devices and video players
 even if they were already entering or leaving.
 
@@ -824,14 +822,20 @@ that fits below the nav and above the bottom inset. A first sample at 75%
 starts the entrance. At 60% the stage keeps its previous state, initially
 closed on desktop. Leaving the viewport releases the entire rail.
 
-Swipe horizontally on a screen or in a gap, or use a trackpad. The native
-Scroller drives the orbit through the gesture and its momentum. Autoplay
-continues from the exact position where travel stops, with no centering
-or hold. Vertical swipes scroll the page. Tap a front-facing screen to
-open the live example in the same tab.
+Swipe horizontally on a screen or in a gap, or use a trackpad. The
+[carousel clock](src/device_carousel.rs) normally brings a device through
+center every 3.76 seconds. Horizontal travel speeds it up in either
+direction to at most 7.5× that rate, about 0.50 seconds per device.
+The browser handles momentum after release. Half the native travel
+contributes to the device motion, smoothed with a 65 ms time constant.
+The speed limit discards excess travel. As native deltas taper off, the
+carousel eases back to autoplay in place without snapping. Hovering keeps
+the same cadence and vertical swipes scroll the page.
 
-The [clock](src/device_carousel.rs) brings a device through center every
-3.76 seconds (26.35 seconds per lap) during autoplay, including while hovered.
+The native input rail carries the front-facing screen link and a transparent
+hit area for the gaps. Tap the screen to open the live example in the same
+tab. The devices and recordings render on a separate, stationary surface
+so the browser can move the rail without pulling the artwork along with it.
 
 On desktop, device centers are half a stage width apart. On mobile they
 are 82% of the stage width apart so a folding laptop clears the next
@@ -867,13 +871,13 @@ columns in each of its 84 rows. Each row retains its own scroll position.
 
 The incoming player mounts behind the device before it turns toward the
 viewer. Only a front-facing screen plays. The outgoing player pauses and
-hides as it turns away, then unmounts about 450 ms later, after the next
-screen faces forward. At most two players exist at once. All players
+hides as it turns away, then unmounts after the next screen faces forward
+(about 450 ms later during autoplay). At most two players exist at once. All players
 unmount when the slide-out finishes or the stage leaves the viewport.
 Paxflix and CircuitBoard load only the current theme’s recording and
 matching poster. CPU rendering, reduced motion and non-Web targets use a
-single linked JPEG. Swipe or use the arrows to step through all seven
-examples without requesting the carousel videos.
+single linked JPEG. Here swipes track travel directly and the arrows step
+through all seven examples without requesting the carousel videos.
 
 | Recording | Device | Live example |
 | --- | --- | --- |
@@ -1535,14 +1539,23 @@ and room, preserving their stacking order and keeping animated redraws off
 the surrounding page tiles. The stage and its margins fit one desktop
 viewport unless the copy needs more room. On narrow portrait displays
 the source sits below the cube. The whole section travels with the page.
-With reduced motion or CPU rendering the introduction precedes the
-already-open demo.
+The glass card, [marquee arrow](src/marquee_arrow.wgsl) and pink button
+form a row on desktop and stack in portrait, with the arrow pointing down.
+With reduced motion or CPU rendering the card precedes the already-open
+demo and the arrow and button are omitted.
+
+The marquee draws all the glass bulbs and their glow in one shader pass.
+The [chase](src/marquee_arrow.rs) lights the nine outline columns, one every 160 ms, holds
+the completed arrow for 840 ms, then lets the filaments cool together
+and rests dark for 640 ms. It stops ticking offscreen. At activation,
+individual bulbs flicker as the power sags. All go dark together after 400 ms.
+Their sockets and the card fold with the printed headings.
 
 [AuthoringSection](src/authoring_section.rs) stays on the introduction until
 the visitor activates the pink button. Pressing only lowers the cap. Releasing
 on the button or activating it from the keyboard jolts the printed panel
-along the fold axis for 360 ms (sideways on desktop, up and down in portrait)
-and vents
+along the fold axis for 414 ms. The impulse starts at 8.4px amplitude
+sideways on desktop and 4.8px vertically in portrait. The button also vents
 [dust](src/charge_smoke.wgsl) from five fixed points along the right edge
 (the bottom edge in portrait). The plumes expand into eddies. Thin pockets
 clear first and the last dense wisps disperse by two seconds.
@@ -1566,9 +1579,8 @@ from below, gathering the panel into a bar that swings down from the
 ceiling. After 1,350 ms of folding the editor and its clip stop moving.
 The [shader](src/pleated_blind.wgsl) folds the ink
 and paper together. The cube and scrollable source are outside the shader.
-The heading and subtitle use the site's staggered proximity fade. Their
-selectable text and printed outlines share a pivot for each block. The
-pink button stays at full size and opacity as the copy comes into view.
+The heading and subtitle share layout coordinates with their printed
+outlines so the selectable text stays aligned with the artwork.
 The editor stops at the split and rebounds toward the clipped edge, keeping
 its outer edge covered. The room extends under the editor throughout its
 entrance, with charcoal walls in dark mode and ivory in light mode. Edit
@@ -1598,9 +1610,8 @@ turn holds its overshoot briefly, then unwinds once through landing. The cube
 squashes on landing and floats up again. The motion continues even if scrolling stops.
 When only 20% of the section remains visible in either direction, the flat
 sheet and pink button fade back in over 320 ms without rewinding the fold.
-The lettering still follows its proximity fade. Once fully offscreen, the section
-resets immediately so the button is ready on return. Click or tap the settled
-cube to roll it.
+Once fully offscreen, the section resets immediately so the button is
+ready on return. Click or tap the settled cube to roll it.
 The viewer shows the actual example source, shares the site's Solarized
 theme and keeps the selected file when expanded. Scroll over the source
 to read it or over the cube to move through the page.
@@ -1673,33 +1684,29 @@ period described above. The word's clipping Frame has
 the ancestor Stacker's measured height. The fixed two-line signboard and its
 normal Text nodes determine the paragraph's position.
 
-The hero exit is scroll-driven, separate from the timed logo reveal. Its
-hand-tuned tracks use the CLI/AI snippet as a landmark: the headline and copy
-fade first, the neighboring buttons finish together, and the snippet finishes
-with about 40px left on-screen. The logo also counts the upward travel of its nav handoff.
-The hero, section copy and both watercolor washes use the same
+Only the hero headline and supporting text fade with page scroll. The
+CLI/AI snippet anchors the timing of the staggered lines. The buttons
+and snippet stay at full opacity, and the logo moves into the navigation
+on its own timeline.
+
+The hero and both watercolor washes use the same
 [90 ms display filter](src/scroll_story.rs). Native scroll offsets, layout
-and trigger thresholds stay exact. Each observed step blends in over the
-same window, including during reversal. The hero limits a full return to
+and trigger thresholds stay exact. The hero limits a full return to
 at least 400 ms. Fine outward steps remain direct and a coarse wheel notch
 moves the first 20 playhead units immediately. Offscreen departures settle
 immediately. Reduced motion leaves the foreground at rest.
 
-The language introduction and “One codebase, many devices” share a
-[staggered fade](src/copy_fade.rs) at both viewport edges. Each section
-measures its stationary copy container between the floating nav and the
-bottom safe area, with the same inset at either end. As the copy enters,
-its opacity and scale follow the measured position immediately. A fast
-scroll into the reading interval reveals all the copy in one update.
-Departures ease out using the hero’s exit curve. Reduced motion keeps the
-copy fully visible.
+The language introduction and “One codebase, many devices” keep their
+text at full size and opacity even at the viewport edges. The device
+carousel and fish still use the [visible reading area](src/reading_area.rs)
+to trigger their own animations.
 
 ## Free and open source / kinetic acrostic
 
 `OpenSourceSection` follows the Pax Portal announcement and precedes the final CTA.
 It connects Pax's free-and-open-source identity with the project's
 creative mission and closes with a link to the Pax repository.
-Open View Source on the letter to inspect the card, seal, paper and fish.
+Open View Source on the letter to inspect the card, seal, paper, fish and aquarium.
 The Get started source includes the acrostic.
 
 The [angelfish](src/open_source_section/fish.rs) plays on the Web.
@@ -1707,14 +1714,31 @@ It needs GPU rendering, motion enabled, a section at least 320px wide and
 a viewport at least 650px tall. The acrostic frames the Get started panel,
 which uses the original letter’s width and adapts to the selected setup
 mode. Only the exposed tapes respond to taps.
+The Portal animation above the aquarium and the acrostic’s idle animation
+below it hold their poses when only the margins outside the reading area
+are visible. A tap can still start a spin, and a spin already in progress
+continues while any part of the grid is in view.
 
 When 70% of the letter enters the reading area, the envelope opens and the card
-slides out. The sheet folds into a fish in about 2.83 seconds, takes on color
-and swims behind the card. Click or tap the water to drop a sinking pellet
-once the fish starts swimming. It eats pellets in order, beating its tail
-harder for longer dashes. The section clips the fish and its shadow at the
-edges so a dive keeps the page still. A swipe scrolls the page. Leaving the
-section completely clears the pellets and returning replays the opening.
+slides out. Centered behind the card, the sheet folds into a fish in about
+2.83 seconds. The fish takes on color and shrinks to swimming size as it
+leaves the card. Over the next five seconds the [aquarium](src/open_source_section/aquarium.rs)
+draws itself in white pencil (black in light mode). Each sketch fills with
+color in turn. The floor uses the pool shader in perspective. The moving
+[shafts of light](src/open_source_section/shafts.wgsl) cross the water and
+backlight the coral on the same 12 Hz wave clock. The urchin stays still.
+
+Click or tap the water once the fish swims to drop a sinking pellet.
+After a catch, the fish and crab each choose the nearest remaining pellet
+from their own position. They can split up or race for the same pellet.
+New taps leave an active chase alone. The crab ignores food caught on the
+card's upper edge. The fish beats its tail harder for longer dashes.
+The crab walks sideways across the floor, turning as it moves between
+the foreground and the back of the tank. Its stride follows distance
+traveled. It can beat the fish to low pellets, then resumes walking from
+the end of the chase. The section clips the fish and its shadow at the edges
+so a dive keeps the page still. A swipe scrolls the page. Leaving the section
+completely clears the pellets and returning replays the opening.
 The [section](src/open_source_section.rs) shares the same
 `paxel!{self.playing && self.animated}` result between the clock and the
 watch that clears the food. Playback waits for the letter card to report a
@@ -1726,12 +1750,14 @@ folds and adding the eye, bars and trailing pelvic fins as separate details.
 
 The [paper geometry](src/open_source_section/paper.rs) uses a square base
 adapted from [Origami-Fun’s first seven folds](https://www.911memorial.org/sites/default/files/inline-files/origami-crane_0.pdf).
-[PaperFaces](src/paper_faces.pax) draws both sides of the pocket around
-the masked card. The handwriting and inset rule are silver on black or
-gold on ivory.
+[PaperFaces](src/open_source_section/paper_faces.rs) draws the pocket with one
+retained vector node per side of the masked card. The swimming fish reuses
+the rear node, keeping its creases and color without a binding per face.
+The heading and body use selectable Manrope text over
+the same charcoal glass as the Get started panel.
 
 Reduced motion, CPU rendering, smaller viewports and native targets show
-the fully written card immediately. In every layout the acrostic stays
+the complete card immediately. In every layout the acrostic stays
 behind Get started. Run `node --test pax-website/tests/letter-smoke.cjs`
 with `PAX_SITE_URL` set to the Web preview to check the grid placement,
 the native GitHub link and the fallback layouts.

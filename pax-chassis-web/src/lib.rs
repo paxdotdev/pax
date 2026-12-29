@@ -4031,11 +4031,9 @@ mod js_value_serde {
         }
 
         fn serialize_bytes(self, value: &[u8]) -> Result<JsValue> {
-            let array = Array::new();
-            for byte in value {
-                array.push(&JsValue::from_f64(*byte as f64));
-            }
-            Ok(array.into())
+            // Copy packed payloads once. Borrowing a view of Wasm memory would
+            // leave queued patches pointing at reused storage after this tick.
+            Ok(Uint8Array::from(value).into())
         }
 
         fn serialize_none(self) -> Result<JsValue> {

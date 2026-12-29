@@ -1,6 +1,8 @@
 // Run with PAX_SITE_URL pointing at a built website and Playwright available.
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
 const {chromium, devices} = require('playwright');
 
 const text = (page, value) => page.locator('.native-leaf').filter({hasText: value}).first();
@@ -131,30 +133,68 @@ test('coalesced swipes have cards in place before scroll feedback', async () => 
         const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'});
         await page.goto(process.env.PAX_SITE_URL);
         const rail = await enterGallery(page);
-        // Wait for the last authored card, not just the first painted tile.
-        await text(page, /^Custom Cursors$/).waitFor({state: 'attached'});
-        const samples = await rail.evaluate(e => {
+        const gpu = new URL(page.url()).searchParams.get('pax_renderer') === 'gpu';
+        // In the loop, Custom Cursors is immediately to the left of the
+        // first card. It can mount before almost all of the other cards.
+        const source = readFileSync(join(__dirname, '../src/feature_gallery.pax'), 'utf8');
+        const count = source.match(/<FeatureCard\s/g).length;
+        const sample = e => {
             const labels = [...e.querySelectorAll('.native-leaf')]
                 .filter(el => / DOCS\s*→$/.test(el.textContent.trim()));
+            const lenses = [...e.querySelectorAll('[data-pax-compositor]')].filter(el =>
+                getComputedStyle(el).backdropFilter !== 'none' &&
+                el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}));
             const start = e.scrollLeft;
             const viewport = e.getBoundingClientRect();
-            // A native swipe can move several screens before Pax receives
-            // the next scroll event. Sample synchronously, without yielding.
-            const samples = [];
-            for (const dx of [-1250, -2500, -3750, 0, 1250, 2500, 3750, 0]) {
+            const center = el => {
+                const box = el.getBoundingClientRect();
+                return box.x + box.width / 2;
+            };
+            const inView = x => x >= viewport.left && x < viewport.right;
+            // Read synchronously before the browser gives Pax a scroll event.
+            return [-1250, -2500, -3750, -6000, -7000, 0, 1250, 2500, 3750, 6000, 7000, 0].map(dx => {
                 e.scrollLeft = start + dx;
-                const visible = labels.filter(el => {
-                    const box = el.getBoundingClientRect();
-                    const center = box.x + box.width / 2;
-                    return center >= viewport.left && center < viewport.right;
+                const cards = labels.map(center).filter(inView);
+                const glass = lenses.map(center).filter(inView);
+                const uncovered = cards.filter(x => !glass.some(cx => Math.abs(cx - x) < 1));
+                return {dx, actual: e.scrollLeft - start, cards: cards.length, glass: glass.length,
+                    uncovered: uncovered.length};
+            });
+        };
+        // Check the backings as soon as the first card is available,
+        // including positions whose foreground is still queued to mount.
+        if (gpu) {
+            await text(page, /^Perspective and animatable cameras$/).waitFor({state: 'attached'});
+            // The opaque watercolor covers root canvas paint. The browser must
+            // sample it behind the fixed links, without filtering the links too.
+            const follow = page.getByRole('button', {name: 'Follow', exact: true});
+            assert(await follow.evaluate(button => {
+                const front = button.closest('.scroller-container');
+                const nav = front.getBoundingClientRect();
+                const page = document.querySelector('[data-page-scroll-delegated]');
+                return [...document.querySelectorAll('[data-pax-compositor]')].some(lens => {
+                    const pane = lens.closest('.scroller-container');
+                    const box = lens.getBoundingClientRect();
+                    return pane && Number(page.style.zIndex) < Number(pane.style.zIndex)
+                        && Number(pane.style.zIndex) < Number(front.style.zIndex)
+                        && ['x', 'y', 'width', 'height'].every(key => Math.abs(box[key] - nav[key]) < 1)
+                        && getComputedStyle(lens).backdropFilter !== 'none'
+                        && lens.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
                 });
-                samples.push([dx, e.scrollLeft - start, visible.length]);
+            }), 'the nav glass should sit between the scrolling gallery and sharp controls');
+            for (const {dx, actual, glass, uncovered} of await rail.evaluate(sample)) {
+                assert.equal(actual, dx);
+                assert(glass >= 3, `only ${glass} glass centers at ${dx}px on entry`);
+                assert.equal(uncovered, 0, `missing glass at ${dx}px on entry`);
             }
-            return samples;
-        });
-        for (const [dx, actual, cards] of samples) {
+        }
+        await page.waitForFunction(({rail, count}) => [...rail.querySelectorAll('.native-leaf')]
+            .filter(el => / DOCS\s*→$/.test(el.textContent.trim())).length === count,
+            {rail, count}, {timeout: 90000});
+        for (const {dx, actual, cards, uncovered} of await rail.evaluate(sample)) {
             assert.equal(actual, dx);
             assert(cards >= 3, `only ${cards} card centers at ${dx}px before scroll feedback`);
+            if (gpu) assert.equal(uncovered, 0, `missing glass at ${dx}px before scroll feedback`);
         }
     } finally { await browser.close(); }
 });

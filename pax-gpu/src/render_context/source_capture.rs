@@ -189,6 +189,7 @@ impl WgpuRenderer<'_> {
     pub(super) fn render_alpha_sources(
         &mut self,
         active_masks: &HashSet<u32>,
+        #[cfg(feature = "shaders")] effects: &effects::EffectPlan,
     ) -> HashSet<CaptureKey> {
         let mut active = HashSet::new();
         if self.source_captures.is_empty() {
@@ -218,17 +219,20 @@ impl WgpuRenderer<'_> {
         let mut consumers: HashMap<u32, f32> = active_masks.iter().map(|id| (*id, 0.)).collect();
         #[cfg(feature = "shaders")]
         {
-            let effects = self.effect_margins();
-            // Only consumers inside an effect need that effect's sampling halo.
+            // An earlier masked draw can feed a backdrop without being owned by it.
             // Detached sources receive demand through the dependency walk below.
-            for (id, node) in &self.scene {
-                let Some(effect) = self.effect_nodes.get(id) else {
+            let backdrop_inputs = effects
+                .backdrops
+                .iter()
+                .flat_map(|(effect, nodes)| nodes.iter().map(move |input| (input, effect)));
+            for (id, effect) in self.effect_nodes.iter().chain(backdrop_inputs) {
+                let Some(node) = self.scene.get(id) else {
                     continue;
                 };
                 for clip in node.clip_stack() {
                     if let ClipReference::Alpha { owner } = clip {
                         let margin = consumers.entry(*owner).or_default();
-                        *margin = (*margin).max(effects[effect]);
+                        *margin = (*margin).max(effects.margins[effect]);
                     }
                 }
             }

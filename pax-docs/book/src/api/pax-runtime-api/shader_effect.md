@@ -1,8 +1,8 @@
 # shader_effect
-<!-- summary: Renderer-owned subtree filters for userland primitives. -->
+<!-- summary: Renderer-owned subtree and backdrop filters for userland primitives. -->
 <!-- tags: api, pax-runtime-api -->
 
-Renderer-owned subtree filters for userland primitives.
+Renderer-owned subtree and backdrop filters for userland primitives.
 
 Programs are Rust resources, not template values. Expose ordinary `Property<T>` inputs on
 a primitive and resolve them into an instance through `InstanceNode::shader_effect`.
@@ -10,6 +10,48 @@ Available with the opt-in `shaders` Cargo feature, normally enabled on
 `pax-kit` or `pax-engine` to include the corresponding renderer support.
 
 ## Structs
+### `CompositorEffect`
+A rounded backdrop the platform compositor can sample across render surfaces.
+With `shaders`, a primitive in an Overlay or Scroller can return this from
+`InstanceNode::compositor_effect`. Web supports blur, saturation, tint and edge lighting.
+A host without displacement support keeps the other operations.
+
+#### Properties
+##### `corner_radius`
+Type: `f64`
+
+Corner radius in local logical pixels.
+
+##### `blur`
+Type: `f32`
+
+Blur radius in logical pixels. Zero leaves the backdrop sharp.
+
+##### `saturation`
+Type: `f32`
+
+Saturation multiplier. One preserves the original saturation.
+
+##### `tint`
+Type: [`f32`; 4]
+
+Straight RGBA channels in 0–1, blended over the filtered backdrop.
+
+##### `edge_light`
+Type: `f32`
+
+Strength of a narrow reflection at the edge of the filtered surface,
+from 0 to 1. The tint thins there to let backdrop colors through.
+Defaults to zero for a uniform tint.
+
+##### `displacement`
+Type: `Option`<[`DisplacementMap`](../../api/internal/pax-message/index.md#displacementmap)>
+
+Optional interleaved X/Y bytes, sampled over the local rectangle
+after blur and before saturation. Each shift is `scale * (byte / 255 - 0.5)` logical pixels.
+
+---
+
 ### `ShaderEffect`
 Current instance parameters and its conservative sampling/output support.
 
@@ -126,6 +168,11 @@ Type: &'`static` [[`ShaderPass`](../../api/pax-runtime-api/shader_effect.md#shad
 Ordered passes; the last pass supplies the premultiplied output.
 
 #### Implementations
+##### `samples_backdrop`
+<pre><code class="api-signature language-rust ignore">pub fn samples_backdrop(&amp;self) -&gt; bool</code></pre>
+
+Whether any pass samples earlier draws on the same canvas.
+
 ##### `samples_subtree`
 <pre><code class="api-signature language-rust ignore">pub fn samples_subtree(&amp;self) -&gt; bool</code></pre>
 
@@ -138,6 +185,12 @@ Image input to a pass. Earlier outputs share the capture's logical coordinate do
 #### Variants
 ##### `Subtree`
 The rendered descendants before this effect.
+
+##### `Backdrop`
+Earlier GPU draws in this canvas, within the effect bounds plus its sampling outset.
+Use on a leaf draw with no captured children. Native elements and separate canvas
+layers (including independently scrolling layers) are outside this image.
+A program can sample either a backdrop or its subtree, never both.
 
 ##### `SolidColor`([`u8`; 4])
 A uniform rectangle over the primitive’s local layout bounds, in straight RGBA8.

@@ -2,7 +2,7 @@
 // Group repeated precreases, squashes and reverses into paired turns
 // around a common square base.
 use super::paper::{self, beat, turn, xy, Face, Fold, Layer, Point};
-use super::paper_faces::{mix, opening, outline, PaperFace, Pellet, Stationery};
+use super::paper_faces::{mix, opening, PaperFace, Pellet, Stationery};
 use pax_kit::*;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -172,6 +172,10 @@ impl Swim {
     }
 }
 
+fn fold_size(w: f64, h: f64) -> f64 {
+    (w * 0.90).min(h * 0.61)
+}
+
 fn swim(seconds: f64, w: f64, h: f64, top: f64) -> Swim {
     let t = seconds.max(0.);
     // Ease out of the last fold before settling into a twelve-second lap.
@@ -181,14 +185,16 @@ fn swim(seconds: f64, w: f64, h: f64, top: f64) -> Swim {
     let near = (c + 1.) * 0.5;
     let height = 0.5 + 0.5 * (phase * 2. + 0.8).sin();
     let stroke = TAU * (1.17 * t + 0.06 * (2. * phase).sin());
-    // Keep the fins full size when the letter overlaps the swim path.
-    let scale = (w * 0.47).min(h * 0.415) * (0.72 + 0.28 * near);
+    // Stay behind the letter at full scale through the color change.
+    let depart = beat(t, 0., 1.35);
+    let cruising = (w * 0.47).min(h * 0.415) * (0.72 + 0.28 * near);
+    let scale = mix(fold_size(w, h), cruising, depart);
     let span = (0.49 * w - 0.47 * scale).max(0.);
-    let floor = h * mix(0.53, 0.87, near);
+    let floor = h * mix(0.75, 0.87, near);
     let y = top * (0.54 + 0.12 * height) + s * s * (h * 0.17).min(0.15 * w);
     let mut pose = Swim {
         x: w * 0.5 + span * s,
-        y,
+        y: mix(h * 0.5, y, depart),
         scale,
         yaw: (0.35 * s).atan2(c) + 0.095 * stroke.sin(),
         bank: 0.10 * (2. * phase + 1.4).sin() + 0.025 * stroke.cos(),
@@ -331,22 +337,16 @@ fn details(out: &mut Vec<PaperFace>, cam: &View, p: f64, swim: &Swim) {
     };
     // Four cubic arcs keep the eye round with fewer animated path elements.
     let mut circle = |x: f64, y: f64, r: f64, color| {
-        let point = |dx, dy| {
-            let (u, v) = project(xy(x + dx * r, y + dy * r));
-            (Size::Pixels(u.into()), Size::Pixels(v.into()))
-        };
-        let (u, v) = point(1., 0.);
-        let mut path = vec![PathElement::Point(u, v)];
+        let point = |dx, dy| project(xy(x + dx * r, y + dy * r));
+        let mut path = Vec::with_capacity(13);
+        path.push(point(1., 0.).into());
         let k = 0.5522847498;
         for (dx, dy) in [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)] {
-            let (a, b) = point(dx - k * dy, dy + k * dx);
-            let (c, d) = point(-dy + k * dx, dx + k * dy);
-            let (u, v) = point(-dy, dx);
-            path.push(PathElement::Cubic(a, b, c, d));
-            path.push(PathElement::Point(u, v));
+            path.push(point(dx - k * dy, dy + k * dx).into());
+            path.push(point(-dy + k * dx, dx + k * dy).into());
+            path.push(point(-dy, dx).into());
         }
-        path.push(PathElement::Close);
-        out.push(PaperFace::new(path, rgb(color, alpha)));
+        out.push(PaperFace::new(path, true, rgb(color, alpha)));
     };
     // Pax paints front to back.
     circle(-0.027, 0.086, 0.006, [255.; 3]);
@@ -354,8 +354,10 @@ fn details(out: &mut Vec<PaperFace>, cam: &View, p: f64, swim: &Swim) {
     circle(-0.020, 0.093, 0.023, gold);
     circle(-0.020, 0.093, 0.028, ink);
     let mut mark = |pts: &[Point], color, amount| {
-        let path = outline(pts.iter().copied().map(project));
-        out.push(PaperFace::new(path, rgb(color, amount * alpha)));
+        out.push(PaperFace::polygon(
+            pts.iter().copied().map(project),
+            rgb(color, amount * alpha),
+        ));
     };
     mark(&[xy(0., 0.), xy(-0.064, 0.064), xy(0.06, 0.060)], gold, 1.);
     mark(
@@ -528,15 +530,15 @@ pub(super) fn arrange(
     let gather = beat(p, 0.22, 0.50);
     let spread = beat(p, 0.53, 0.83);
     let finish = beat(p, 0.83, 1.);
-    let flat = (0.42 * w).min(h * 0.285);
+    let flat = (0.74 * w).min(h * 0.48);
     let size = mix(
-        mix(flat, (w * 0.59).min(h * 0.35), gather),
-        (w * 0.49).min(h * 0.415),
+        mix(flat, (w * 0.85).min(h * 0.53), gather),
+        fold_size(w, h),
         spread,
     );
     let cam = View {
         x: swim.x,
-        y: mix(envelope_y, mix(h * 0.25, swim.y, finish), opened),
+        y: mix(envelope_y, swim.y, opened),
         center: 0.5 * beat(p, 0.22, 0.43) - 0.207 * beat(p, 0.435, 0.54) - (0.293 - NOSE) * spread,
         scale: mix(diagonal / 2., mix(size, swim.scale, finish), opened),
         angle: FRAC_PI_2 * beat(p, 0.54, 0.86),
@@ -544,6 +546,10 @@ pub(super) fn arrange(
         bank: swim.bank * finish,
     };
     let pitch = 180. - paper::lid_angle(q).to_degrees();
+    let t = (seconds - SWIMMING).max(0.);
+    let draw = |start: f64, end: f64| ((t - start) / (end - start)).clamp(0., 1.);
+    let crab = feeding.crab(water, t);
+    let (crab_x, crab_y, radius) = crab.project(w, h, water.crab_radius());
     let mut sheet = Stationery {
         swimming: seconds >= SWIMMING,
         food,
@@ -559,7 +565,24 @@ pub(super) fn arrange(
             pocket,
             envelope_y,
         ),
-        ink: beat(q, 0.14, 0.335),
+        floor: draw(0., 1.45),
+        // Sample the shared water lighting at 12 Hz, independently of the fish.
+        wave: (t * 12.).floor() * (0.33 / 12.),
+        wall: draw(0.95, 2.55),
+        coral: draw(2., 3.4),
+        coral_size: w.clamp(360., 840.).min(h * 1.20),
+        tank_width: w,
+        tank_height: h,
+        urchin: draw(3.1, 4.2),
+        urchin_size: (w * 0.155).clamp(62., 118.).min(h * 0.18),
+        crab: draw(4., feeding::CRAB_READY),
+        crab_x,
+        crab_y,
+        radius,
+        stride: crab.stride,
+        yaw: crab.yaw,
+        drive: crab.drive,
+        pinch: crab.pinch,
         seal_y: envelope_y - pocket / 2. - panel * 0.41 * paper::lid_angle(q).cos(),
         seal_pitch: pitch,
         shadow_x: swim.x,
@@ -590,15 +613,10 @@ pub(super) fn arrange(
         } else {
             &mut sheet.back
         };
-        let path = outline(f.points.iter().map(|pt| (pt.x, pt.y)));
-        pass.push(PaperFace::new(path, paint(&f, p, light, opened)));
-    }
-    if !sheet.front.is_empty() {
-        // As the flap and pockets move behind the letter, they displace
-        // the backing in the rear repeat. Mount those paths while closed
-        // so a newly appended Path cannot leave a hole for one frame.
-        let slots = sheet.back.len() + sheet.front.len();
-        sheet.back.resize_with(slots, PaperFace::default);
+        pass.push(PaperFace::polygon(
+            f.points.iter().map(|pt| (pt.x, pt.y)),
+            paint(&f, p, light, opened),
+        ));
     }
     sheet
 }
@@ -607,16 +625,18 @@ pub(super) fn arrange(
 mod tests {
     use super::*;
     #[test]
-    fn envelope_keeps_the_backing_mounted_through_both_layer_changes() {
+    fn envelope_draws_each_face_once_through_both_layer_changes() {
         for (bounds, panel, card) in [((390., 736.), 350., 226.), ((1280., 732.), 549., 284.)] {
             let pose = |t| arrange(&Feeding::default(), t, bounds, panel, card, false);
             for (t, front) in [(0., 4), (0.38, 3), (1.20, 0)] {
                 let sheet = pose(t);
                 assert_eq!(sheet.front.len(), front);
-                assert_eq!(sheet.back.len(), 5);
-                let (painted, spare) = sheet.back.split_at(5 - front);
-                assert!(painted.iter().all(|face| !face.outline.is_empty()));
-                assert!(spare.iter().all(|face| face.outline.is_empty()));
+                assert_eq!(sheet.back.len(), 5 - front);
+                assert!(sheet
+                    .back
+                    .iter()
+                    .chain(&sheet.front)
+                    .all(|face| !face.outline.is_empty()));
             }
             assert!(pose(UNWRAP)
                 .back
@@ -641,12 +661,11 @@ mod tests {
     }
 
     #[test]
-    fn fold_gives_way_to_a_loop_behind_the_written_card() {
+    fn fold_gives_way_to_a_loop_behind_the_card() {
         let pose = |t| arrange(&Feeding::default(), t, (1280., 732.), 549., 284., false);
         let flat = pose(UNWRAP);
         assert_eq!(flat.card_y, 732. / 2.);
         assert!(flat.front.is_empty());
-        assert_eq!(flat.ink, 1.);
         assert_eq!(flat.shadow_opacity, 0.);
         let start = UNWRAP + FOLD_SECONDS;
         assert!(!pose(start - 0.001).swimming);
@@ -659,8 +678,23 @@ mod tests {
         assert!(first.shadow_y > far.shadow_y && first.shadow_size > far.shadow_size);
         for sample in [first, right, far, left] {
             assert_eq!(sample.card_y, flat.card_y);
-            assert_eq!(sample.ink, 1.);
             assert!(sample.front.is_empty() && sample.shadow_opacity > 0.);
+        }
+    }
+
+    #[test]
+    fn the_fish_leaves_center_before_the_reef_comes_alive() {
+        for (w, h) in [(1280., 732.), (390., 756.)] {
+            let formed = swim(0., w, h, 230.);
+            assert_eq!((formed.x, formed.y), (w / 2., h / 2.));
+            assert!(formed.scale > swim(1.35, w, h, 230.).scale);
+            let at = |t| arrange(&Feeding::default(), SWIMMING + t, (w, h), 350., 260., false);
+            assert_eq!(at(0.).floor, 0.);
+            assert!(at(0.6).floor > 0. && at(0.6).wall == 0.);
+            let reef = at(3.6);
+            assert_eq!((reef.floor, reef.wall, reef.coral), (1., 1., 1.));
+            assert!(reef.urchin > 0. && reef.crab == 0.);
+            assert_eq!(at(feeding::CRAB_READY).crab, 1.);
         }
     }
 

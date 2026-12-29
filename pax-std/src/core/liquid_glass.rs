@@ -1,14 +1,30 @@
 use pax_engine::api::LocalProperty;
 use pax_engine::api::{Axis, Property};
 use pax_engine::pax;
-use pax_runtime::api::{borrow, Color, Layer, NativeLiquidGlassScope, Numeric, Size};
+use pax_runtime::api::{
+    borrow, Color, Layer, LiquidGlassVariant, NativeLiquidGlassScope, Numeric, Size,
+};
 use pax_runtime::{
     BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs, RuntimeContext,
 };
 use std::iter;
 use std::rc::Rc;
 
-/// Applies an Apple liquid-glass native effect to supported descendant native surfaces.
+#[cfg(feature = "shaders")]
+mod backdrop;
+#[cfg(feature = "shaders")]
+pub(super) use backdrop::{backdrop_effect, compositor_glass, OUTSET};
+
+/// Styles descendant surfaces with the nearest glass scope.
+///
+/// Native Apple hosts use the system material. Elsewhere, the `shaders` feature
+/// on WGPU gives each Group a rounded glass backing. On Web a flat Group in
+/// a viewport Overlay or Scroller can filter the browser backdrop, including
+/// scrolling artwork and text. Keep the lens outside intervening Frames,
+/// Masks and subtree filters. Other Groups sample earlier GPU artwork on
+/// the same canvas.
+/// Keep foreground controls above the backing and outside the glass scope.
+/// CPU rendering and builds without shaders keep the ordinary Group layout.
 #[pax]
 #[engine_import_path("pax_engine")]
 #[custom(Default)]
@@ -16,14 +32,15 @@ use std::rc::Rc;
 pub struct LiquidGlass {
     /// Whether this liquid-glass scope is active. When false, descendants opt out.
     pub enabled: Property<bool>,
-    /// Desired spacing between grouped glass surfaces, in Pax units.
+    /// Desired spacing between grouped native Apple glass surfaces, in Pax units.
     pub spacing: Property<Size>,
     /// Whether supported Apple glass surfaces should use the interactive effect.
     pub interactive: Property<bool>,
-    /// Optional tint for supported Apple glass surfaces.
+    /// Optional tint for the glass material.
     pub tint: Property<Option<Color>>,
-    /// Apple glass style. Supported values are currently "regular" and "clear".
-    pub variant: Property<String>,
+    /// Glass style. Defaults to `LiquidGlassVariant::Regular`. Use
+    /// `LiquidGlassVariant::Clear` to see more of the backdrop.
+    pub variant: Property<LiquidGlassVariant>,
 }
 
 impl Default for LiquidGlass {
@@ -33,7 +50,7 @@ impl Default for LiquidGlass {
             spacing: Property::new(Size::Pixels(Numeric::F64(0.0))),
             interactive: Property::new(false),
             tint: Property::new(None),
-            variant: Property::new("regular".to_string()),
+            variant: Property::new(LiquidGlassVariant::Regular),
         }
     }
 }
@@ -46,17 +63,19 @@ impl LiquidGlassInstance {
     fn scope_property(
         expanded_node: &Rc<ExpandedNode>,
     ) -> LocalProperty<Option<NativeLiquidGlassScope>> {
+        // Read the current binding before the shared snapshots are published.
+        // Otherwise a glass surface can lag a button or slider by one event.
         let (enabled, spacing, interactive, tint, variant) = expanded_node
             .with_properties_unwrapped(|liquid_glass: &mut LiquidGlass| {
                 (
-                    liquid_glass.enabled.clone(),
-                    liquid_glass.spacing.clone(),
-                    liquid_glass.interactive.clone(),
-                    liquid_glass.tint.clone(),
-                    liquid_glass.variant.clone(),
+                    liquid_glass.enabled.local(),
+                    liquid_glass.spacing.local(),
+                    liquid_glass.interactive.local(),
+                    liquid_glass.tint.local(),
+                    liquid_glass.variant.local(),
                 )
             });
-        let transform_and_bounds = expanded_node.presentation_transform_and_bounds.clone();
+        let bounds = expanded_node.presentation_bounds();
         let group_id = expanded_node.id.to_u32();
         let deps = [
             enabled.untyped(),
@@ -64,16 +83,17 @@ impl LiquidGlassInstance {
             interactive.untyped(),
             tint.untyped(),
             variant.untyped(),
-            transform_and_bounds.untyped(),
+            bounds.untyped(),
         ];
 
+        // Only size affects spacing. Keep style changes immediately visible
+        // without invalidating every descendant on translation.
         LocalProperty::computed(
             move || {
                 if !enabled.get() {
                     return None;
                 }
-                let bounds = transform_and_bounds.get().bounds;
-                let spacing = spacing.get().evaluate(bounds, Axis::X).max(0.0);
+                let spacing = spacing.get().evaluate(bounds.get(), Axis::X).max(0.0);
                 Some(NativeLiquidGlassScope {
                     group_id,
                     spacing,

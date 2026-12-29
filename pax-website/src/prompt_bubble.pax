@@ -1,28 +1,24 @@
 <Group width=100% height=100% _raycastable=false>
-    // The same text travels with the blue fill as it peels away from the field.
+    // Canvas glass refracts the blue fill. Native text needs its own reveal at the same edge.
     if self.message != "" {
-        <Group x={100% - (6 * self.shrink)px} anchor_x=100% y={100% - (54 * self.lift)px} anchor_y=100%
-            width={(self.width_px)px} height={(44 + self.extra_height)px}
-            opacity={(self.bubble_opacity * 100)%}>
+        <Group class="flight" opacity={(self.bubble_opacity * 100)%}>
             // Reveal a new line only once the field has grown to contain it.
             <Frame x=14px y=50% width={(self.text_width)px} height={100% - (self.small ? 22px : 18px)}>
-                <Text class="command" width=100% @mount=self.measure_command>{self.display_text}</Text>
+                // The top of the field rises as a multiline draft contracts. Keep one label
+                // responsible for measurement, even when only its first line is exposed.
+                <Frame width=100% height={@gpu && self.send_time >= 0 ?
+                    (Math::max(0, 54 * self.lift + self.extra_height * self.shrink - (self.small ? 11 : 9)))px : 100%}>
+                    <Text class="command" width=100% @mount=self.measure_command>{self.display_text}</Text>
+                </Frame>
+                if @gpu && self.send_time >= 0 && self.lift < 0.82 {
+                    <Text class="command" width=100% opacity={(100 - 65 * Math::min(1, self.send_time / 85))%}>{self.display_text}</Text>
+                }
             </Frame>
-            if self.send_time >= 0 {
-                <Group width=100% height=100% opacity={(Math::min(1, self.send_time / 85) * 100)%}>
-                    <Rectangle width=100% height=100% corner_radius={15 + 6 * self.shrink} fill=rgb(0,122,255)/>
-                    <Path x={100% - 19px} y={100% - 21px} anchor=0% width=25px height=21px fill=rgb(0,122,255)
-                        opacity={(self.shrink * 100)%}
-                        elements=[PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(74%,0%),
-                            PathElement::Cubic(74%,55%,80%,81%), PathElement::Point(100%,100%),
-                            PathElement::Cubic(52%,100%,20%,80%), PathElement::Point(0%,50%), PathElement::Close]/>
-                </Group>
-            }
         </Group>
     }
-    <Group width=100% y=100% height={self.message == "" ? 44px : (44 + self.extra_height * (1 - self.shrink))px}>
+    <Group class="field">
         if self.message == "" || self.send_time >= 0 {
-            <Group width=100% height=100% opacity={self.message == "" ? 100% : (self.shrink * 100)%}>
+            <Group width=100% height=100% opacity={self.message == "" ? 100% : (Math::min(1, Math::max(0, (self.lift - 0.66) * 3.5)) * 100)%}>
                 <Rectangle x=14px y=50% width=2px height=22px corner_radius=1 fill=rgb(10,132,255)/>
                 <Text x=19px width={100% - 60px} height=100% selectable=false _raycastable=false style={
                     font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
@@ -45,13 +41,46 @@
                 <Ellipse width=100% height=100% fill=rgb(0,122,255)/>
             </Group>
         }
-        // Pax uses the lower of fill and stroke alpha to mask native labels during travel.
-        <Rectangle width=100% height=100% corner_radius=15 fill={SiteTheme::surface(self.light_mode)}
-            stroke={paint: {self.light_mode ? rgb(190,188,182) : rgb(75,75,75)}, width: 1px}/>
+        if @gpu {
+            // Both the portal and the example draw the bubble on the canvas.
+            <Frame width=100% height=100% corner_radius=15 _raycastable=false>
+                <LiquidGlass width=100% height=100% variant=LiquidGlassVariant::Clear
+                    tint={self.light_mode ? Some(rgba(219,218,215,138)) : Some(rgba(40,40,41,166))}>
+                    <Group width=100% height=100% corner_radius=15 _raycastable=false/>
+                </LiquidGlass>
+            </Frame>
+        }
     </Group>
+    if self.message != "" && self.send_time >= 0 {
+        <Group class="flight" opacity={(self.bubble_opacity * Math::min(1, self.send_time / 85) * 100)%}>
+            <Rectangle width=100% height=100% corner_radius={15 + 6 * self.shrink} fill=rgb(0,122,255)/>
+            <Path x={100% - 19px} y={100% - 21px} anchor=0% width=25px height=21px fill=rgb(0,122,255)
+                opacity={(self.shrink * 100)%}
+                elements=[PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(74%,0%),
+                    PathElement::Cubic(74%,55%,80%,81%), PathElement::Point(100%,100%),
+                    PathElement::Cubic(52%,100%,20%,80%), PathElement::Point(0%,50%), PathElement::Close]/>
+        </Group>
+    }
+    if !@gpu {
+        <Rectangle class="field" corner_radius=15 fill={SiteTheme::surface(self.light_mode)}
+            stroke={paint: {self.light_mode ? rgb(190,188,182) : rgb(75,75,75)}, width: 1px}/>
+    }
 </Group>
 @settings {
     @pre_render: sample
+    .field {
+        width: 100%
+        y: 100%
+        height: {self.message == "" ? 44px : (44 + self.extra_height * (1 - self.shrink))px}
+    }
+    .flight {
+        x: {100% - (6 * self.shrink)px}
+        anchor_x: 100%
+        y: {100% - (54 * self.lift)px}
+        anchor_y: 100%
+        width: {(self.width_px)px}
+        height: {(44 + self.extra_height)px}
+    }
     .command {
         selectable: false
         _raycastable: false

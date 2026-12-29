@@ -802,6 +802,9 @@ fn ensure_known_type_definition(ctx: &mut ParsingContext, import_path: &str) -> 
         "pax_engine::api::Depth" => TypeId::build_singleton(import_path, Some("Depth")),
         "pax_engine::api::Color" => TypeId::build_singleton(import_path, Some("Color")),
         "pax_engine::api::LightShape" => TypeId::build_singleton(import_path, Some("LightShape")),
+        "pax_engine::api::LiquidGlassVariant" => {
+            TypeId::build_singleton(import_path, Some("LiquidGlassVariant"))
+        }
         "pax_engine::api::Vector3" => TypeId::build_singleton(import_path, Some("Vector3")),
         "pax_engine::api::PathElement" => TypeId::build_singleton(import_path, Some("PathElement")),
         "pax_engine::api::ColorChannel" => {
@@ -2153,6 +2156,7 @@ fn canonical_special_import_path_for_ident(ident: &str) -> Option<&'static str> 
         "Depth" => Some("pax_engine::api::Depth"),
         "Color" => Some("pax_engine::api::Color"),
         "LightShape" => Some("pax_engine::api::LightShape"),
+        "LiquidGlassVariant" => Some("pax_engine::api::LiquidGlassVariant"),
         "Vector3" => Some("pax_engine::api::Vector3"),
         "PathElement" => Some("pax_engine::api::PathElement"),
         "ColorChannel" => Some("pax_engine::api::ColorChannel"),
@@ -2212,6 +2216,9 @@ fn canonical_special_import_path_for_path(path: &str) -> Option<&'static str> {
         "pax_engine::api::LightShape"
         | "pax_runtime::api::LightShape"
         | "pax_runtime_api::LightShape" => Some("pax_engine::api::LightShape"),
+        "pax_engine::api::LiquidGlassVariant"
+        | "pax_runtime::api::LiquidGlassVariant"
+        | "pax_runtime_api::LiquidGlassVariant" => Some("pax_engine::api::LiquidGlassVariant"),
         "pax_engine::api::Vector3" | "pax_runtime::api::Vector3" | "pax_runtime_api::Vector3" => {
             Some("pax_engine::api::Vector3")
         }
@@ -3737,6 +3744,7 @@ pub struct SvgLogo {
             "pax_engine::api::MaterialParams",
             "pax_engine::api::Depth",
             "pax_engine::api::LightShape",
+            "pax_engine::api::LiquidGlassVariant",
             "pax_engine::api::Vector3",
         ] {
             ensure_known_type_definition(&mut ctx, import_path)

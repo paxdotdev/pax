@@ -463,6 +463,7 @@ Starts an effect whose local sampling coordinates follow a camera projection.
 <pre><code class="api-signature language-rust ignore">pub fn begin_shader_effect(&amp;mut self, id: u32, z: i32, effect: &amp;<a href="../../../api/pax-runtime-api/shader_effect.md#shadereffect">ShaderEffect</a>, transform: <a href="../../../api/pax-runtime-api/transform.md#transform2d">Transform2D</a>, size: (f64, f64), scopes: &amp;[<a href="../../../api/pax-runtime-api/rendering.md#opacityscope">OpacityScope</a>], children: &amp;[u32]) -&gt; bool</code></pre>
 
 Start a GPU-only filter boundary. A true return requests an initial source replay.
+Use an empty child list for a backdrop sampling the preceding canvas draws.
 Available with the opt-in `shaders` Cargo feature.
 
 ##### `end_shader_effect`

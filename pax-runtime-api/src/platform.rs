@@ -89,7 +89,60 @@ pub enum Platform {
     Unknown,
 }
 
-/// Runtime-inherited Apple liquid-glass effect scope.
+/// Material used by a LiquidGlass surface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "crate::serde")]
+pub enum LiquidGlassVariant {
+    /// Frosted glass for content that needs more separation from the backdrop.
+    #[default]
+    Regular,
+    /// More transparent glass that preserves background detail.
+    Clear,
+}
+
+impl Interpolatable for LiquidGlassVariant {}
+impl HelperFunctions for LiquidGlassVariant {}
+
+impl ToPaxValue for LiquidGlassVariant {
+    fn to_pax_value(self) -> PaxValue {
+        let variant = match self {
+            Self::Regular => "Regular",
+            Self::Clear => "Clear",
+        };
+        PaxValue::Enum(Box::new((
+            "LiquidGlassVariant".into(),
+            variant.into(),
+            vec![],
+        )))
+    }
+}
+
+impl CoercionRules for LiquidGlassVariant {
+    fn try_coerce(value: PaxValue) -> Result<Self, String> {
+        match value {
+            PaxValue::Enum(value) if value.0 == "LiquidGlassVariant" && value.2.is_empty() => {
+                match value.1.as_str() {
+                    "Regular" => return Ok(Self::Regular),
+                    "Clear" => return Ok(Self::Clear),
+                    _ => {}
+                }
+            }
+            PaxValue::Option(value) => {
+                if let Some(value) = *value {
+                    return Self::try_coerce(value);
+                }
+            }
+            _ => {}
+        }
+        Err("expected LiquidGlassVariant::Regular or LiquidGlassVariant::Clear".into())
+    }
+
+    fn is_identity_roundtrip() -> bool {
+        true
+    }
+}
+
+/// Inherited glass style for native Apple surfaces and GPU-backed Groups.
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct NativeLiquidGlassScope {
     /// Stable node id for the nearest liquid-glass scope.
@@ -98,10 +151,10 @@ pub struct NativeLiquidGlassScope {
     pub spacing: f64,
     /// Whether supported Apple surfaces should use the interactive glass effect.
     pub interactive: bool,
-    /// Optional tint for supported Apple surfaces.
+    /// Optional tint for the material.
     pub tint: Option<Color>,
-    /// Apple glass style name, currently "regular" or "clear".
-    pub variant: String,
+    /// Material inherited from the nearest LiquidGlass scope.
+    pub variant: LiquidGlassVariant,
 }
 
 impl NativeLiquidGlassScope {
@@ -112,12 +165,44 @@ impl NativeLiquidGlassScope {
             spacing: self.spacing,
             interactive: self.interactive,
             tint: self.tint.as_ref().map(Into::into),
-            variant: self.variant.clone(),
+            variant: match self.variant {
+                LiquidGlassVariant::Regular => "regular",
+                LiquidGlassVariant::Clear => "clear",
+            }
+            .into(),
         }
     }
 }
 
 impl Interpolatable for NativeLiquidGlassScope {}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+
+    #[test]
+    fn glass_variants_are_typed_until_the_apple_message() {
+        for (variant, wire) in [
+            (LiquidGlassVariant::Regular, "regular"),
+            (LiquidGlassVariant::Clear, "clear"),
+        ] {
+            let value = variant.to_pax_value();
+            assert_eq!(LiquidGlassVariant::try_coerce(value).unwrap(), variant);
+            assert!(LiquidGlassVariant::try_coerce(PaxValue::String(wire.into())).is_err());
+            let scope = NativeLiquidGlassScope {
+                variant,
+                ..Default::default()
+            };
+            assert_eq!(scope.to_message().variant, wire);
+        }
+        assert_eq!(
+            NativeLiquidGlassScope::default().variant,
+            LiquidGlassVariant::Regular
+        );
+        let wrong_type = PaxValue::Enum(Box::new(("Other".into(), "Clear".into(), vec![])));
+        assert!(LiquidGlassVariant::try_coerce(wrong_type).is_err());
+    }
+}
 
 impl Platform {
     /// Returns true when hosted by the web chassis.

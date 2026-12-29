@@ -230,7 +230,8 @@ pub trait RenderContext {
         false
     }
 
-    /// Begin a GPU-only subtree effect. Returns whether source draws need replay.
+    /// Begin a GPU-only effect. Returns whether source draws need replay.
+    /// Backdrop effects take an empty child list and sample earlier canvas draws.
     /// GPU adapters must implement this hook. The runtime bypasses it on CPU,
     /// preserving ordinary children and reporting a bounded diagnostic.
     /// Available with the opt-in `shaders` Cargo feature.

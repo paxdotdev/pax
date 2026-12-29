@@ -1,11 +1,12 @@
 use crate::demolition::{folded_width, Demolition, RodPose};
 use crate::{
     arcade_button::{ArcadeButton, DemoInk},
+    charcoal_panel::CharcoalPanel,
     charge_smoke::ChargeSmoke,
-    copy_fade,
     hero_outlines::paper_ink::Print,
+    marquee_arrow::{chase_clock, MarqueeArrow},
     pleated_blind::PleatedBlind,
-    HeroSection, SiteTheme,
+    SiteTheme,
 };
 use increment_cube::IncrementCube;
 use pax_kit::*;
@@ -29,8 +30,8 @@ const NAV_CLEARANCE: f64 = 82.;
 
 // A short impulse along the fold axis. The plate settles before the pleats start.
 fn tremor(age: f64, compact: bool) -> f64 {
-    let amplitude = if compact { 4. } else { 7. };
-    let t = (age / 0.36).clamp(0., 1.);
+    let amplitude = if compact { 4.8 } else { 8.4 };
+    let t = (age / 0.414).clamp(0., 1.);
     amplitude * (1. - t).powi(2) * (std::f64::consts::TAU * (3.8 - t) * t).sin()
 }
 
@@ -75,22 +76,10 @@ pub struct AuthoringSection {
     pub sheet_height: Property<f64>,
     pub panel_height: Property<f64>,
     pub source_height: Property<f64>,
-    pub margin: Property<f64>,
-    pub top: Property<f64>,
-    pub subtitle: Property<f64>,
-    pub subtitle_size: Property<f64>,
-    pub title_size: Property<f64>,
-    pub title_width: Property<f64>,
-    pub title_height: Property<f64>,
-    pub subtitle_height: Property<f64>,
+    pub invitation: Property<DemoLayout>,
+    pub lit_columns: Property<f64>,
     pub title_ink: Property<Vec<PathElement>>,
     pub subtitle_ink: Property<Vec<PathElement>>,
-    pub copy_target: Property<f64>,
-    pub copy_playhead: Property<f64>,
-    pub lift_heading: Property<f64>,
-    pub lift_subtitle: Property<f64>,
-    pub button_size: Property<f64>,
-    pub button_y: Property<f64>,
     pub depression: Property<f64>,
     pub smoke_age: Property<f64>,
     pub shake: Property<f64>,
@@ -99,6 +88,28 @@ pub struct AuthoringSection {
     pub recovery: Property<f64>,
     pub pose: Property<FoldPose>,
     pub editor: Property<EditorPose>,
+}
+
+#[pax]
+#[derive(PartialEq)]
+pub struct DemoLayout {
+    pub card_x: f64,
+    pub card_y: f64,
+    pub card_width: f64,
+    pub card_height: f64,
+    pub column: f64,
+    pub title_y: f64,
+    pub title_size: f64,
+    pub title_height: f64,
+    pub subtitle_y: f64,
+    pub subtitle_size: f64,
+    pub subtitle_height: f64,
+    pub arrow_x: f64,
+    pub arrow_y: f64,
+    pub arrow_length: f64,
+    pub button_x: f64,
+    pub button_y: f64,
+    pub button_size: f64,
 }
 
 #[pax]
@@ -308,12 +319,7 @@ impl AuthoringSection {
         self.spring_back();
     }
 
-    pub fn copy_visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
-        self.copy_target.set_if_neq(copy_fade::target(ctx, event));
-    }
-
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
-        copy_fade::bind(ctx, &self.copy_target, &self.copy_playhead);
         if let Ok(reduced) =
             ctx.with_store(|motion: &mut crate::site_theme::ReducedMotion| motion.0.clone())
         {
@@ -339,25 +345,21 @@ impl AuthoringSection {
         let sheet_height = self.sheet_height.local();
         let panel_height = self.panel_height.local();
         let source_height = self.source_height.local();
-        let margin = self.margin.local();
-        let top = self.top.local();
-        let subtitle = self.subtitle.local();
-        let subtitle_size = self.subtitle_size.local();
-        let title_size = self.title_size.local();
-        let title_width = self.title_width.local();
-        let title_height = self.title_height.local();
-        let subtitle_height = self.subtitle_height.local();
+        let invitation = self.invitation.local();
         let title_ink = self.title_ink.local();
         let subtitle_ink = self.subtitle_ink.local();
-        let button_size = self.button_size.local();
-        let button_y = self.button_y.local();
         let layout = LocalProperty::new(Sheet::default());
         let measured = layout.clone();
         let arrange = move || {
             let view = viewport.get();
             let enabled = gpu.get() && !reduced.get();
             let stage = Sheet::available_height(view.width, view.height);
-            let print = Print::layout(view.width, stage, enabled);
+            let print = Print::layout(
+                view.width,
+                stage,
+                Sheet::compact(view.width, view.height),
+                enabled,
+            );
             let sheet = Sheet::new(view.width, view.height, print.bottom, enabled);
             measured.set_if_neq(sheet);
             compact.set_if_neq(sheet.compact);
@@ -366,22 +368,9 @@ impl AuthoringSection {
             source_height.set_if_neq(sheet.source);
             sheet_height.set_if_neq(sheet.height);
             content_height.set_if_neq(sheet.height.ceil());
-            margin.set_if_neq(if view.width < 900. {
-                24.
-            } else {
-                (view.width * 0.06).round()
-            });
-            top.set_if_neq(print.top);
-            subtitle.set_if_neq(print.subtitle);
-            subtitle_size.set_if_neq(print.subtitle_size);
-            title_size.set_if_neq(print.title_size);
-            title_width.set_if_neq(print.title_width);
-            title_height.set_if_neq(print.title_height);
-            subtitle_height.set_if_neq(print.subtitle_height);
+            invitation.set_if_neq(print.layout);
             title_ink.set(print.title_ink);
             subtitle_ink.set(print.subtitle_ink);
-            button_size.set_if_neq(print.button_size);
-            button_y.set_if_neq(print.button_y);
         };
         arrange();
         ctx.subscribe(&deps, arrange);
@@ -410,6 +399,17 @@ impl AuthoringSection {
             },
             &deps,
         );
+        let view = exposure.clone();
+        let visible = LocalProperty::computed_with_cutoff(
+            move || view.get().1 > 0.,
+            &[exposure.untyped()],
+            PartialEq::eq,
+        );
+        self.lit_columns.replace_with(chase_clock(
+            ctx.elapsed_millis.clone(),
+            visible,
+            self.showing.local(),
+        ));
         let release = self.progress.local();
         let recovery = self.recovery.local();
         let fade = recovery.clone();
@@ -552,8 +552,11 @@ mod tests {
     fn tremor_settles_before_the_fold_on_both_axes() {
         for compact in [false, true] {
             assert_eq!(tremor(0., compact), 0.);
-            assert!(tremor(0.024, compact) > 3.);
-            assert!(tremor(0.077, compact) < -2.);
+            let peak = tremor(0.028, compact);
+            assert!(peak > if compact { 4.1 } else { 7.2 });
+            assert!(tremor(0.09, compact) < -2.);
+            assert!(tremor(0.38, compact).abs() > 0.001);
+            assert_eq!(tremor(0.414, compact), 0.);
             assert_eq!(tremor(HOLD_MS / 1000., compact), 0.);
             assert_eq!(tremor(2., compact), 0.);
         }
@@ -562,7 +565,7 @@ mod tests {
     #[test]
     fn the_example_opens_in_place_on_both_axes() {
         for (w, h) in [(1280., 760.), (1800., 1000.), (390., 844.), (720., 360.)] {
-            let print = Print::layout(w, Sheet::available_height(w, h), true);
+            let print = Print::layout(w, Sheet::available_height(w, h), Sheet::compact(w, h), true);
             let sheet = Sheet::new(w, h, print.bottom, true);
             let stage = if sheet.compact {
                 sheet.panel + sheet.source
@@ -720,7 +723,7 @@ mod tests {
 
     #[test]
     fn without_motion_the_copy_precedes_the_working_demo() {
-        let print = Print::layout(390., Sheet::available_height(390., 844.), false);
+        let print = Print::layout(390., Sheet::available_height(390., 844.), true, false);
         assert!(print.title_ink.is_empty() && print.subtitle_ink.is_empty());
         let sheet = Sheet::new(390., 844., print.bottom, false);
         let pose = sheet.pose(1.);

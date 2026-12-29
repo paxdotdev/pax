@@ -307,11 +307,16 @@ struct Fixture {
 
 impl Fixture {
     fn mount(instance: Rc<dyn InstanceNode>) -> Self {
+        Self::mount_on(instance, Platform::Web, OS::Mac, true)
+    }
+
+    fn mount_on(instance: Rc<dyn InstanceNode>, platform: Platform, os: OS, gpu: bool) -> Self {
         let context = Rc::new(crate::test_support::runtime_context_with_target(
             (320.0, 240.0),
-            Platform::Web,
-            OS::Mac,
+            platform,
+            os,
         ));
+        context.edit_globals(|globals| globals.renderer_is_gpu = gpu);
         let parent = CommonProperties::default();
         let mut parent_args = args(Group::default(), parent.clone());
         parent_args.children = Some(RefCell::new(vec![instance]));
@@ -1038,23 +1043,490 @@ fn native_video_scrubbing_preserves_the_source_and_releases_playback() {
 
 #[test]
 fn glass_group_follows_inherited_geometry() {
-    let fixture = Fixture::mount(GroupInstance::instantiate(args(
-        Group::default(),
+    for os in [OS::IPhone, OS::IPad, OS::Mac] {
+        let fixture = Fixture::mount_on(
+            GroupInstance::instantiate(args(Group::default(), child_common())),
+            Platform::Native,
+            os,
+            true,
+        );
+        fixture
+            .node
+            .liquid_glass_scope
+            .set(Some(NativeLiquidGlassScope::default()));
+        fixture.messages();
+        assert!(!fixture.node.has_shader_backing());
+        exercise_inherited_geometry(fixture, |message, id| match message {
+            NativeMessage::GlassSurfaceUpdate(p) if p.id == id => Some(GeometryPatch {
+                transform: p.transform,
+                width: p.size_x,
+                height: p.size_y,
+            }),
+            _ => None,
+        });
+    }
+}
+
+#[test]
+fn glass_group_requires_both_gpu_and_shaders() {
+    for (platform, os) in [(Platform::Native, OS::Linux), (Platform::Web, OS::IPhone)] {
+        for gpu in [false, true] {
+            let fixture = Fixture::mount_on(
+                GroupInstance::instantiate(args(Group::default(), child_common())),
+                platform,
+                os,
+                gpu,
+            );
+            assert!(!fixture.node.has_shader_backing());
+            fixture
+                .node
+                .liquid_glass_scope
+                .set(Some(NativeLiquidGlassScope::default()));
+            fixture.messages();
+            assert_eq!(
+                fixture.node.has_shader_backing(),
+                gpu && cfg!(feature = "shaders")
+            );
+        }
+    }
+}
+
+#[cfg(feature = "shaders")]
+mod compositor_overlays {
+    use super::*;
+    use crate::core::liquid_glass::{LiquidGlass, LiquidGlassInstance};
+    use crate::core::overlay::{Overlay, OverlayInstance};
+    use pax_runtime::api::{CompositorEffect, Layer, LiquidGlassVariant};
+    use pax_runtime::{BaseInstance, InstanceFlags, PaxEngine};
+
+    fn mount(child: Rc<dyn InstanceNode>) -> (PaxEngine, Rc<ExpandedNode>) {
+        let mut overlay = args(Overlay::default(), Default::default());
+        overlay.children = Some(RefCell::new(vec![child]));
+        let mut app = args(Group::default(), Default::default());
+        app.component_template = Some(RefCell::new(vec![OverlayInstance::instantiate(overlay)]));
+        let mut engine = PaxEngine {
+            runtime_context: Rc::new(crate::test_support::runtime_context_with_target(
+                (320., 240.),
+                Platform::Web,
+                OS::Mac,
+            )),
+            root_expanded_node: None,
+            scroller_tiling_policy: Default::default(),
+        };
+        let root = engine.mount_root_component(ComponentInstance::instantiate(app));
+        let child = root.children.get()[0].children.get()[0].clone();
+        (engine, child)
+    }
+
+    #[test]
+    fn glass_sends_a_field_on_mount_and_resize_but_only_placement_on_motion() {
+        let glass = LiquidGlass::default();
+        let group = Group::default();
+        group.corner_radius.set(12.);
+        let common = child_common();
+        let mut scope = args(glass.clone(), Default::default());
+        scope.children = Some(RefCell::new(vec![GroupInstance::instantiate(args(
+            group,
+            common.clone(),
+        ))]));
+        let (mut engine, scope) = mount(LiquidGlassInstance::instantiate(scope));
+        let initial = engine.tick();
+        let surface = scope.children.get()[0].clone();
+        let id = surface.id.to_u32();
+        assert!(surface.has_compositor_backing());
+        assert!(!surface.has_shader_backing());
+        assert!(!engine.runtime_context.layer_has_canvas_drawables(0));
+        let created = |messages: &[NativeMessage]| {
+            messages
+                .iter()
+                .filter(|m| matches!(m, NativeMessage::CompositorSurfaceCreate(p) if p.id == id))
+                .count()
+        };
+        let deleted = |messages: &[NativeMessage]| {
+            messages
+                .iter()
+                .filter(|m| matches!(m, NativeMessage::CompositorSurfaceDelete(n) if *n == id))
+                .count()
+        };
+        let field_size = |messages: &[NativeMessage]| {
+            messages.iter().find_map(|message| match message {
+                NativeMessage::CompositorSurfaceUpdate(p) if p.id == id => {
+                    let field = p.effect.as_ref()?.displacement.as_ref()?.as_ref()?;
+                    assert_eq!(field.rg.len(), (field.width * field.height * 2) as usize);
+                    assert!(field.scale > 0.);
+                    Some((field.width, field.height))
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(created(&initial), 1);
+        let original = field_size(&initial).expect("initial lens field");
+
+        common.y.set(Some(Size::Pixels(14.into())));
+        let moved = engine.tick();
+        assert!(moved.iter().any(|m| matches!(m,
+            NativeMessage::CompositorSurfaceUpdate(p) if p.id == id && p.transform.is_some())));
+        assert!(!moved.iter().any(|m| matches!(m,
+            NativeMessage::CompositorSurfaceUpdate(p) if p.id == id && p.effect.is_some())));
+        common.width.set(Some(Size::Pixels(90.into())));
+        assert_ne!(
+            field_size(&engine.tick()).expect("resized lens field"),
+            original
+        );
+
+        glass.variant.set(LiquidGlassVariant::Clear);
+        assert!(engine.tick().iter().any(|m| matches!(m,
+            NativeMessage::CompositorSurfaceUpdate(p) if p.id == id &&
+            p.effect.as_ref().is_some_and(|e| e.blur < 2. && e.displacement.is_none())
+        )));
+        glass.enabled.set(false);
+        assert_eq!(deleted(&engine.tick()), 1);
+        assert!(!surface.has_compositor_backing() && !surface.has_shader_backing());
+        glass.enabled.set(true);
+        let restored = engine.tick();
+        assert_eq!(created(&restored), 1);
+        assert!(field_size(&restored).is_some());
+        engine.unmount();
+        assert_eq!(deleted(&engine.runtime_context.take_native_messages()), 1);
+    }
+
+    #[test]
+    fn framed_glass_stays_on_the_canvas_inside_an_overlay() {
+        let mut frame = args(Frame::default(), Default::default());
+        let mut scope = args(LiquidGlass::default(), Default::default());
+        scope.children = Some(RefCell::new(vec![GroupInstance::instantiate(args(
+            Group::default(),
+            child_common(),
+        ))]));
+        frame.children = Some(RefCell::new(vec![LiquidGlassInstance::instantiate(scope)]));
+        let (mut engine, frame) = mount(FrameInstance::instantiate(frame));
+        let messages = engine.tick();
+        let glass = frame.children.get()[0].children.get()[0].clone();
+        assert!(glass.has_shader_backing() && !glass.has_compositor_backing());
+        assert!(!messages
+            .iter()
+            .any(|m| matches!(m, NativeMessage::CompositorSurfaceCreate(_))));
+    }
+
+    #[test]
+    fn glass_inside_a_subtree_shader_stays_in_its_capture() {
+        use crate::shaders::gaussian_blur::{GaussianBlur, GaussianBlurInstance};
+
+        let mut blur = args(GaussianBlur::default(), child_common());
+        let mut scope = args(LiquidGlass::default(), Default::default());
+        scope.children = Some(RefCell::new(vec![GroupInstance::instantiate(args(
+            Group::default(),
+            child_common(),
+        ))]));
+        blur.children = Some(RefCell::new(vec![LiquidGlassInstance::instantiate(scope)]));
+        let (mut engine, blur) = mount(GaussianBlurInstance::instantiate(blur));
+        let messages = engine.tick();
+        let glass = blur.children.get()[0].children.get()[0].clone();
+        assert!(glass.has_shader_backing() && !glass.has_compositor_backing());
+        assert!(!messages
+            .iter()
+            .any(|m| matches!(m, NativeMessage::CompositorSurfaceCreate(_))));
+    }
+
+    #[test]
+    fn userland_backdrop_uses_default_mount_without_a_glass_scope() {
+        struct Frost {
+            base: BaseInstance,
+            evaluations: std::cell::Cell<u32>,
+        }
+        impl InstanceNode for Frost {
+            fn instantiate(args: InstantiationArgs) -> Rc<Self> {
+                Rc::new(Self {
+                    evaluations: Default::default(),
+                    base: BaseInstance::new(
+                        args,
+                        InstanceFlags {
+                            invisible_to_slot: false,
+                            invisible_to_raycasting: true,
+                            layer: Layer::DontCare,
+                            is_component: false,
+                            is_slot: false,
+                        },
+                    ),
+                })
+            }
+            fn base(&self) -> &BaseInstance {
+                &self.base
+            }
+            fn resolve_debug(
+                &self,
+                f: &mut std::fmt::Formatter,
+                _: Option<&ExpandedNode>,
+            ) -> std::fmt::Result {
+                f.write_str("Frost")
+            }
+            fn compositor_effect(&self, _: &ExpandedNode) -> Option<CompositorEffect> {
+                self.evaluations.set(self.evaluations.get() + 1);
+                Some(CompositorEffect {
+                    blur: 6.,
+                    saturation: 1.25,
+                    ..Default::default()
+                })
+            }
+        }
+        let common = child_common();
+        let instance = Frost::instantiate(args((), common.clone()));
+        let (mut engine, frost) = mount(instance.clone());
+        let messages = engine.tick();
+        assert!(frost.liquid_glass_scope.get().is_none());
+        assert!(frost.has_compositor_backing());
+        assert!(messages.iter().any(|m| matches!(m,
+            NativeMessage::CompositorSurfaceUpdate(p)
+                if p.id == frost.id.to_u32() && p.effect.as_ref().is_some_and(|effect|
+                    effect.blur == 6. && effect.saturation == 1.25
+                        && effect.edge_light == 0. && effect.displacement.is_none())
+        )));
+        let evaluations = instance.evaluations.get();
+        common.x.set(Some(Size::Pixels(12.into())));
+        let moved = engine.tick();
+        assert!(moved.iter().any(|m| matches!(m,
+            NativeMessage::CompositorSurfaceUpdate(p) if p.transform.is_some())));
+        assert_eq!(instance.evaluations.get(), evaluations);
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+fn glass_on_a_fixed_layer_never_samples_the_scrollers_canvas() {
+    use crate::core::liquid_glass::{LiquidGlass, LiquidGlassInstance};
+
+    let lens = || {
+        let mut scope = args(LiquidGlass::default(), child_common());
+        scope.children = Some(RefCell::new(vec![GroupInstance::instantiate(args(
+            Group::default(),
+            child_common(),
+        ))]));
+        LiquidGlassInstance::instantiate(scope)
+    };
+    let host = ScrollerHost::default();
+    host.scroll_height.set(Size::Pixels(800.into()));
+    let mut scroll = args(host, child_common());
+    scroll.children = Some(RefCell::new(vec![
+        lens(),
+        RectangleInstance::instantiate(args(Rectangle::default(), child_common())),
+    ]));
+    let mut app = args(Group::default(), Default::default());
+    app.component_template = Some(RefCell::new(vec![
+        lens(),
+        ScrollerHostInstance::instantiate(scroll),
+    ]));
+    let context = Rc::new(crate::test_support::runtime_context_with_target(
+        (320., 240.),
+        Platform::Web,
+        OS::Mac,
+    ));
+    context.enable_dom_scroller_measurements();
+    let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(app), &context);
+    root.recurse_update(&context);
+    context.drain_node_effects();
+    pax_runtime::engine::occlusion::update_node_occlusion(&root, &context);
+    context.drain_node_effects();
+
+    let fixed = root.children.get()[0].children.get()[0].clone();
+    let scroller = root.children.get()[1].clone();
+    let moving = scroller.children.get()[0].children.get()[0].clone();
+    let art = scroller.children.get()[1].clone();
+    assert!(fixed.has_shader_backing() && !fixed.has_compositor_backing());
+    assert!(moving.has_compositor_backing() && !moving.has_shader_backing());
+    let layer = art.occlusion.get().render_layer_id;
+    assert_eq!(context.get_layer_scroller_owner(layer), Some(scroller.id));
+    assert_eq!(moving.occlusion.get().render_layer_id, layer);
+    assert_ne!(fixed.occlusion.get().render_layer_id, layer);
+    assert!(art.occlusion.get().z_index < moving.occlusion.get().z_index);
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+fn nested_scroller_glass_keeps_its_native_parent_and_foreground_cutout_during_scroll() {
+    use crate::core::liquid_glass::{LiquidGlass, LiquidGlassInstance};
+    use pax_runtime::{PaxEngine, ScrollerSurfaceStateChange};
+
+    let glass = LiquidGlass::default();
+    let body = CommonProperties::default();
+    body.width.set(Some(Size::Pixels(140.into())));
+    body.height.set(Some(Size::Pixels(64.into())));
+    body.y.set(Some(Size::Pixels(40.into())));
+    let mut group = args(Group::default(), body);
+    let foreground = child_common();
+    group.children = Some(RefCell::new(vec![RectangleInstance::instantiate(args(
+        Rectangle::default(),
+        foreground.clone(),
+    ))]));
+    let mut scope = args(glass.clone(), Default::default());
+    scope.children = Some(RefCell::new(vec![GroupInstance::instantiate(group)]));
+    let scroller = |common, child: Rc<dyn InstanceNode>| {
+        let host = ScrollerHost::default();
+        host.scroll_width.set(Size::Pixels(320.into()));
+        host.scroll_height.set(Size::Pixels(800.into()));
+        let mut scroll = args(host, common);
+        scroll.children = Some(RefCell::new(vec![child]));
+        ScrollerHostInstance::instantiate(scroll)
+    };
+    let pane = child_common();
+    pane.opacity.set(Some(0.5.into()));
+    let inner = scroller(pane, LiquidGlassInstance::instantiate(scope));
+    let mut app = args(Group::default(), Default::default());
+    app.component_template = Some(RefCell::new(vec![scroller(Default::default(), inner)]));
+    let ctx = Rc::new(crate::test_support::runtime_context_with_target(
+        (320., 240.),
+        Platform::Web,
+        OS::Mac,
+    ));
+    ctx.enable_dom_scroller_measurements();
+    let mut engine = PaxEngine {
+        runtime_context: ctx.clone(),
+        root_expanded_node: None,
+        scroller_tiling_policy: Default::default(),
+    };
+    let root = engine.mount_root_component(ComponentInstance::instantiate(app));
+    let initial = engine.tick();
+    let outer = root.children.get()[0].clone();
+    let inner = outer.children.get()[0].clone();
+    let surface = inner.children.get()[0].children.get()[0].clone();
+    let id = surface.id.to_u32();
+    let owner = inner.id.to_u32();
+    assert!(surface.has_compositor_backing() && !surface.has_shader_backing());
+    assert_eq!(surface.parent_frame.get(), Some(inner.id));
+    let layer = surface.occlusion.get().render_layer_id;
+    assert_eq!(ctx.get_layer_scroller_owner(layer), Some(inner.id));
+    assert!(initial.iter().any(|m| matches!(m,
+        NativeMessage::CompositorSurfaceCreate(p) if p.id == id && p.parent_frame == Some(owner))));
+    assert!(initial.iter().any(|m| matches!(m,
+        NativeMessage::CompositorSurfaceUpdate(p) if p.id == id
+            && p.parent_frame == Some(Some(owner))
+            && p.opacity == Some(1.0))));
+    let cutout = |messages: &[NativeMessage]| {
+        messages.iter().find_map(|m| match m {
+            NativeMessage::NativeMaskUpdate(p) if p.id == id => Some(!p.entries.is_empty()),
+            _ => None,
+        })
+    };
+    assert_eq!(cutout(&initial), Some(true));
+    let mask = surface.native_mask_hash.get();
+
+    // Both DOM panes move the glass and the vector together. Their relative
+    // placement and mask stay valid without another lens or placement patch.
+    for host in [outer.id, inner.id] {
+        assert_eq!(
+            ctx.update_scroller_surface_scroll(host.to_u32(), 0., 10., 0., 10.),
+            ScrollerSurfaceStateChange::ScrollOnly
+        );
+        let moved = engine.tick();
+        assert!(!moved.iter().any(|m| matches!(m,
+            NativeMessage::CompositorSurfaceUpdate(p) if p.id == id)));
+        assert_eq!(surface.native_mask_hash.get(), mask);
+        assert_eq!(cutout(&moved), None);
+    }
+
+    // A recreated native leaf needs its own copy of the unchanged mask.
+    glass.enabled.set(false);
+    engine.tick();
+    glass.enabled.set(true);
+    assert_eq!(cutout(&engine.tick()), Some(true));
+    foreground.x.set(Some(Size::Pixels(180.into())));
+    assert_eq!(cutout(&engine.tick()), Some(false));
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+fn glass_backing_replays_behind_children_and_leaves_no_draw_after_disable_or_unmount() {
+    use crate::core::liquid_glass::{LiquidGlass, LiquidGlassInstance};
+
+    let glass = LiquidGlass::default();
+    let group = Group::default();
+    let mut surface = args(group.clone(), child_common());
+    surface.children = Some(RefCell::new(vec![TextInstance::instantiate(args(
+        Text::default(),
         child_common(),
-    )));
-    fixture
-        .node
-        .liquid_glass_scope
-        .set(Some(NativeLiquidGlassScope::default()));
-    fixture.messages();
-    exercise_inherited_geometry(fixture, |message, id| match message {
-        NativeMessage::GlassSurfaceUpdate(p) if p.id == id => Some(GeometryPatch {
-            transform: p.transform,
-            width: p.size_x,
-            height: p.size_y,
-        }),
-        _ => None,
-    });
+    ))]));
+    let mut scope = args(glass.clone(), CommonProperties::default());
+    scope.children = Some(RefCell::new(vec![GroupInstance::instantiate(surface)]));
+    let mut root_args = args(Group::default(), CommonProperties::default());
+    root_args.component_template =
+        Some(RefCell::new(vec![LiquidGlassInstance::instantiate(scope)]));
+    let context = Rc::new(crate::test_support::runtime_context_with_target(
+        (320.0, 240.0),
+        Platform::Web,
+        OS::Mac,
+    ));
+    let _graph = context.property_graph.enter();
+    let requested = pax_runtime::api::LocalProperty::new(true);
+    glass
+        .enabled
+        .replace_with(pax_runtime::api::LocalProperty::computed(
+            {
+                let requested = requested.clone();
+                move || requested.get()
+            },
+            &[requested.untyped()],
+        ));
+    let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(root_args), &context);
+    root.recurse_update(&context);
+    let surface = root.children.get()[0].children.get()[0].clone();
+    let text = surface.children.get()[0].clone();
+    let id = surface.id.to_u32();
+    let settle = || {
+        context.drain_node_effects();
+        pax_runtime::engine::occlusion::update_node_occlusion(&root, &context);
+        context.drain_node_effects();
+    };
+    let visible = || {
+        context
+            .canvas_nodes_intersecting(0, &[kurbo::Rect::new(0., 0., 320., 240.)])
+            .unwrap_or_default()
+    };
+    let tile = kurbo::Rect::new(0., 0., 80., 80.);
+    settle();
+    assert!(surface.has_shader_backing());
+    let padded = context.backdrop_draw_bounds(0, tile);
+    assert!(padded.x0 < tile.x0 && padded.y0 < tile.y0);
+    assert!(padded.x1 > tile.x1 && padded.y1 > tile.y1);
+    assert!(surface.occlusion.get().z_index < text.occlusion.get().z_index);
+    assert!(context.layer_has_canvas_drawables(0));
+    assert_eq!(visible(), vec![id]);
+    context.clear_canvas_node_dirty(&surface.id);
+    context.mark_canvas_nodes_on_layer_dirty_by_id(0, &[id]);
+    assert!(context.is_canvas_node_dirty(&surface.id));
+    context.clear_canvas_node_dirty(&surface.id);
+    group.corner_radius.set(16.);
+    settle();
+    assert!(context.is_canvas_node_dirty(&surface.id));
+
+    requested.set(false);
+    assert!(surface.liquid_glass_scope.get().is_none());
+    settle();
+    assert!(!surface.has_shader_backing());
+    assert_eq!(context.backdrop_draw_bounds(0, tile), tile);
+    assert!(!context.layer_has_canvas_drawables(0));
+    assert!(!context.is_canvas_node_dirty(&surface.id));
+    assert!(visible().is_empty());
+    assert_eq!(context.take_canvas_node_removals(), vec![(0, id)]);
+
+    requested.set(true);
+    assert!(surface.liquid_glass_scope.get().is_some());
+    settle();
+    assert!(surface.has_shader_backing());
+    assert!(context.is_canvas_node_dirty(&surface.id));
+    assert_eq!(visible(), vec![id]);
+    assert_eq!(context.backdrop_draw_bounds(0, tile), padded);
+    root.recurse_unmount(&context);
+    assert!(!surface.has_shader_backing());
+    assert_eq!(context.backdrop_draw_bounds(0, tile), tile);
+    assert_eq!(context.take_canvas_node_removals(), vec![(0, id)]);
+    assert!(!context
+        .take_native_messages()
+        .iter()
+        .any(|message| matches!(
+            message,
+            NativeMessage::GlassSurfaceCreate(_)
+                | NativeMessage::GlassSurfaceUpdate(_)
+                | NativeMessage::GlassSurfaceDelete(_)
+        )));
 }
 
 #[test]

@@ -26,7 +26,7 @@ pub struct Group {
     pub autosize_x: Property<Option<bool>>,
     /// Optional override for whether autosize manages the `y` axis.
     pub autosize_y: Property<Option<bool>>,
-    /// Corner radius used when the group materializes a native surface, in pixels.
+    /// Corner radius of this group’s LiquidGlass surface, in pixels.
     pub corner_radius: Property<f64>,
 }
 
@@ -44,6 +44,62 @@ impl Default for Group {
 // Runtime instance backing `<Group>`.
 pub struct GroupInstance {
     base: BaseInstance,
+}
+
+#[cfg(feature = "shaders")]
+fn uses_glass_shader(context: &RuntimeContext) -> bool {
+    context
+        .gpu_target()
+        .is_some_and(|target| !(target.native && (target.ios || target.macos)))
+}
+
+#[cfg(feature = "shaders")]
+fn bind_glass_backing(node: &Rc<ExpandedNode>, context: &Rc<RuntimeContext>) {
+    let radius = node.with_properties_unwrapped(|g: &mut Group| g.corner_radius.untyped());
+    let weak = Rc::downgrade(node);
+    let context = Rc::clone(context);
+    let compositor = pax_runtime::shader_effect::CompositorBinding::default();
+    // Every Group can enter a scope after mount. Ordinary layout-only groups
+    // should not subscribe to paint inputs while no scope is active.
+    node.changed_listener
+        .replace_with(LocalProperty::computed_with_optional_inputs(
+            &[node.liquid_glass_scope.untyped()],
+            [
+                radius.clone(),
+                node.presentation_transform_and_bounds.untyped(),
+                #[cfg(feature = "3d")]
+                node.presentation_geometry().untyped(),
+                node.presentation_layer.untyped(),
+                node.parent_frame.untyped(),
+                node.computed_opacity.untyped(),
+                node.computed_opacity_scopes.untyped(),
+                node.occlusion.untyped(),
+            ],
+            move |inputs| {
+                let Some(node) = weak.upgrade() else { return };
+                let active = node.liquid_glass_scope.get().is_some();
+                for observe in inputs {
+                    observe(active);
+                }
+                let hosted = compositor.sync(
+                    &node,
+                    &context,
+                    active,
+                    &[node.liquid_glass_scope.untyped(), radius.clone()],
+                );
+                let active = active && !hosted;
+                if active || node.has_shader_backing() {
+                    context.update_backdrop_outset(
+                        &node,
+                        active.then_some(crate::core::liquid_glass::OUTSET),
+                    );
+                }
+                node.set_shader_backing(&context, active);
+                if active {
+                    crate::common::invalidate_shape(&node, &context);
+                }
+            },
+        ));
 }
 
 impl InstanceNode for GroupInstance {
@@ -134,9 +190,13 @@ impl InstanceNode for GroupInstance {
         context: &Rc<RuntimeContext>,
     ) {
         let id = expanded_node.id.to_u32();
-        let initially_active =
-            !expanded_node.is_render_source() && expanded_node.liquid_glass_scope.get().is_some();
-        let created = Rc::new(Cell::new(initially_active));
+        #[cfg(feature = "shaders")]
+        let use_shader = uses_glass_shader(context);
+        #[cfg(not(feature = "shaders"))]
+        let use_shader = false;
+        let initially_active = !use_shader
+            && !expanded_node.is_render_source()
+            && expanded_node.liquid_glass_scope.get().is_some();
         if initially_active {
             context.enqueue_native_message(pax_message::NativeMessage::GlassSurfaceCreate(
                 AnyCreatePatch {
@@ -158,12 +218,18 @@ impl InstanceNode for GroupInstance {
         );
         expanded_node.children.set(new_children);
 
-        // Sources use Group's ordinary layout/children, never its optional
-        // native LiquidGlass presentation or associated patch subscriptions.
+        // Detached mask sources use only the Group's layout and children.
         if expanded_node.is_render_source() {
             return;
         }
 
+        #[cfg(feature = "shaders")]
+        if use_shader {
+            bind_glass_backing(expanded_node, context);
+            return;
+        }
+
+        let created = Rc::new(Cell::new(initially_active));
         let last_patch = Rc::new(RefCell::new(GlassSurfacePatch {
             id,
             ..Default::default()
@@ -302,15 +368,78 @@ impl InstanceNode for GroupInstance {
         expanded_node
             .changed_listener
             .replace_with(LocalProperty::default());
-        if !expanded_node.is_render_source() && expanded_node.liquid_glass_scope.get().is_some() {
+        // A pending scope change may not have reached the backing listener.
+        // Never delete an Apple surface for a Group on the GPU-only route.
+        #[cfg(feature = "shaders")]
+        if uses_glass_shader(context) {
+            return;
+        }
+        if !expanded_node.is_render_source() && self.materializes_native_surface(expanded_node) {
             context.enqueue_native_message(pax_message::NativeMessage::GlassSurfaceDelete(
                 expanded_node.id.to_u32(),
             ));
         }
     }
 
+    #[cfg(feature = "shaders")]
+    fn compositor_effect(&self, node: &ExpandedNode) -> Option<pax_runtime::api::CompositorEffect> {
+        let glass = node.liquid_glass_scope.get()?;
+        let bounds = node.presentation_transform_and_bounds.get().bounds;
+        let radius = node.with_properties_unwrapped(|g: &mut Group| g.corner_radius.local().get());
+        Some(crate::core::liquid_glass::compositor_glass(
+            &glass, bounds, radius,
+        ))
+    }
+
+    #[cfg(feature = "shaders")]
+    fn prepare_canvas_geometry(
+        &self,
+        node: &ExpandedNode,
+    ) -> pax_runtime::scene_geometry::CanvasGeometry {
+        if node.has_shader_backing() {
+            pax_runtime::scene_geometry::CanvasGeometry::for_layout(
+                node.presentation_transform_and_bounds.get().bounds,
+            )
+        } else {
+            Default::default()
+        }
+    }
+
+    #[cfg(feature = "shaders")]
+    fn render(
+        &self,
+        node: &ExpandedNode,
+        context: &Rc<RuntimeContext>,
+        renderer: &mut dyn pax_runtime::api::RenderContext,
+    ) {
+        // The retained draw's z index precedes its children. Keep it separate
+        // from their capture and never filter their native presentation.
+        if !node.has_shader_backing() || !context.is_canvas_node_dirty(&node.id) {
+            return;
+        }
+        if !renderer.is_gpu() {
+            context.clear_canvas_node_dirty(&node.id);
+            return;
+        }
+        let Some(glass) = node.liquid_glass_scope.get() else {
+            return;
+        };
+        let (width, height) = node.presentation_transform_and_bounds.get().bounds;
+        let radius = node.with_properties_unwrapped(|group: &mut Group| {
+            group
+                .corner_radius
+                .local()
+                .get()
+                .clamp(0., 0.5 * width.min(height).max(0.))
+        });
+        let effect = crate::core::liquid_glass::backdrop_effect(&glass, radius);
+        node.render_shader_backing(context, renderer, effect);
+    }
+
     fn materializes_native_surface(&self, expanded_node: &ExpandedNode) -> bool {
-        expanded_node.liquid_glass_scope.get().is_some()
+        expanded_node.has_compositor_backing()
+            || (!expanded_node.has_shader_backing()
+                && expanded_node.liquid_glass_scope.get().is_some())
     }
 
     fn materializes_native_surface_before_children(&self, expanded_node: &ExpandedNode) -> bool {

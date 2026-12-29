@@ -16,6 +16,12 @@ const slots = Object.keys(destinations);
 // The desktop stage occupies the rightmost 75% of the page.
 const stageCenter = width => width * (width < 760 ? 0.5 : 0.625);
 
+// The input rail is a sibling of the hardware. Its centered native range
+// is independent of page size and distinct from the longer gallery rail.
+const deviceRail = page => page.waitForFunction(() =>
+    [...document.querySelectorAll('.scroller-container')].find(el =>
+        Math.abs(el.scrollWidth - el.clientWidth - 65536) <= 1));
+
 test('each device destination serves its own document, not the homepage fallback', async () => {
     for (const path of Object.values(destinations)) {
         const response = await fetch(new URL('/' + path + '/', process.env.PAX_SITE_URL));
@@ -44,7 +50,7 @@ test('returning from a playing mobile carousel gives the demo button the stage',
         });
         await approach(page, 'gpu');
         await waitForPlayback(page);
-        const rail = await page.locator(videos).first().evaluateHandle(v => v.closest('.scroller-container'));
+        const rail = await deviceRail(page);
         // Overshoot, then reverse and tap while the devices are still leaving.
         await page.evaluate(() => scrollBy(0, -innerHeight / 2));
         const button = page.getByRole('button', {name: 'Demo', exact: true});
@@ -105,28 +111,39 @@ test('mobile devices descend early and resume in place after native horizontal s
                 return box.width > 0 && (landed ? height > 0.48 : height > 0 && height < 0.4);
             }, {selector: videos, landed}, {timeout: 3500});
         }
-        const rail = await page.locator(videos).first().evaluateHandle(v => v.closest('.scroller-container'));
+        const rail = await deviceRail(page);
         const offset = () => rail.evaluate(el => el.scrollLeft);
         const start = await offset();
         assert(start > 0, 'the native scroller has room for either direction');
         await page.evaluate(y => scrollTo(0, y), top);
         await waitForPlayback(page);
 
-        // A short trackpad movement leaves the tablet away from center.
-        // Its normal leftward motion should resume immediately from there.
+        // A large native wheel sample should neither carry the screen
+        // with the scroller nor skip ahead by the full input distance.
         await page.mouse.move(240, y);
-        await page.mouse.wheel(48, 0);
-        await page.waitForFunction(({rail, start}) => rail.scrollLeft >= start + 46, {rail, start});
-        await page.waitForTimeout(100);
         const tablet = page.locator('video[src$="/catalog.mp4"]');
         const center = () => tablet.evaluate(el => {
             const r = el.getBoundingClientRect();
-            return r.left + r.width / 2;
+            return {x: r.left + r.width / 2, ms: performance.now()};
         });
+        assert.equal(await rail.evaluate((el, selector) => el.querySelectorAll(selector).length, videos),
+            0, 'the native rail moves independently of the devices');
+        const from = await center();
+        await page.mouse.wheel(280, 0);
+        await page.waitForFunction(({rail, start}) => rail.scrollLeft >= start + 278, {rail, start});
+        await page.waitForTimeout(100);
         const before = await center();
+        // Wheel dispatch and native scroll acknowledgement add time to the
+        // 100 ms wait. Use the measured interval and mobile slot pitch.
+        const idle = page.viewportSize().width * 0.82 / (3200 / 0.85);
+        const elapsed = before.ms - from.ms;
+        const distance = from.x - before.x;
+        assert(distance > 0 && distance < 140 && distance <= 7.5 * idle * elapsed + 4,
+            'wheel travel ' + distance + 'px in ' + elapsed + 'ms');
         await page.waitForTimeout(450);
-        const travel = before - await center();
-        assert(travel > 18 && travel < 65, 'autoplay resumed at normal speed, travel ' + travel);
+        const after = await center();
+        const speed = (before.x - after.x) / (after.ms - before.ms);
+        assert(speed > idle * 0.45 && speed < idle * 1.55, 'autoplay speed ' + speed + 'px/ms');
 
         const afterWheel = await offset();
         await swipe(248, y, -170, 3);
@@ -238,8 +255,14 @@ for (const [renderer, width] of [['gpu', 1280], ['gpu', 390]]) {
             const title = await approach(page, renderer, requests);
             const clips = page.locator(videos);
             await waitForPlayback(page);
-            const fades = await clips.first().evaluate((el, selector) =>
-                el.closest('.scroller-container').querySelectorAll(selector).length, stageFades);
+            // The gallery below uses the same gradient asset.
+            const fades = await clips.first().evaluate((el, selector) => {
+                const stage = el.closest('.scroller-container').getBoundingClientRect();
+                return [...document.querySelectorAll(selector)].filter(img => {
+                    const box = img.getBoundingClientRect();
+                    return box.top < stage.bottom && box.bottom > stage.top;
+                }).length;
+            }, stageFades);
             assert.equal(fades, mobile ? 0 : 3, 'only the desktop stage uses top and side fades');
             const {y} = await title.boundingBox();
             const files = await observeLap(page, renderer === 'gpu' && !mobile);

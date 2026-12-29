@@ -111,6 +111,7 @@ pub struct MarqueeCell {
 #[custom(Default)]
 #[pax_document(children)]
 pub struct MarqueeCarousel {
+    pub light_mode: Property<bool>,
     pub card_width_px: Property<f64>,
     pub gap_px: Property<f64>,
     pub speed_px_per_second: Property<f64>,
@@ -125,6 +126,7 @@ pub struct MarqueeCarousel {
     pub _content_width_px: Property<f64>,
     pub _card_height_px: Property<f64>,
     pub _mounted_cells: Property<Vec<MarqueeCell>>,
+    pub _glass_cells: Property<Vec<MarqueeCell>>,
     pub held: Property<bool>,
     pub _last_frame_millis: Property<f64>,
     pub _window_base_virtual_index: Property<i64>,
@@ -144,6 +146,7 @@ pub struct MarqueeCarousel {
 impl Default for MarqueeCarousel {
     fn default() -> Self {
         Self {
+            light_mode: Property::new(false),
             card_width_px: Property::new(DESKTOP_CARD_WIDTH_PX),
             gap_px: Property::new(CARD_GAP_PX),
             speed_px_per_second: Property::new(MARQUEE_SPEED_PX_PER_SECOND),
@@ -156,6 +159,7 @@ impl Default for MarqueeCarousel {
             _content_width_px: Property::new(0.0),
             _card_height_px: Property::new(0.0),
             _mounted_cells: Property::new(vec![]),
+            _glass_cells: Property::new(vec![]),
             held: Property::new(false),
             _last_frame_millis: Property::new(0.0),
             _window_base_virtual_index: Property::new(0),
@@ -377,6 +381,8 @@ impl MarqueeCarousel {
             base,
         );
         self._mounted_cells.set_if_neq(cells);
+        self._glass_cells
+            .set_if_neq(glass_cells(count, viewport_width, stride, base));
     }
 
     fn sync_window_for_scroll(&mut self, scroll_x: f64) {
@@ -415,6 +421,49 @@ fn ready_marquee_stride(card_width: f64, gap: f64, viewport: (f64, f64)) -> Opti
     stride.is_finite().then_some(stride)
 }
 
+fn rail_window(count: usize, viewport_width: f64, stride: f64) -> (usize, usize, usize) {
+    let visible = ((viewport_width / stride).ceil() as usize)
+        .saturating_add(1) // the viewport can begin partway through a card
+        .min(count);
+    // A desktop trackpad fling can advance the native pane by more than
+    // 6,000 px before the next placement update. Prepare the same range of
+    // glass and foreground. Reserve five slots for reversals at ordinary
+    // widths (up to six visible cards), then spend those on wider screens.
+    let travel = if viewport_width < COMPACT_BREAKPOINT_PX {
+        3_750.
+    } else {
+        7_000.
+    };
+    let requested = (travel / stride).ceil() as usize;
+    let spare = count - visible;
+    let parked = 5usize.saturating_sub(visible.saturating_sub(6));
+    let lead = (spare / 3).max(requested.min(spare.saturating_sub(parked) / 2));
+    (visible, lead, requested.min(lead))
+}
+
+// Glass has no card-specific state. Reuse a bounded strip of lenses across
+// the loop, with room for native scrolling to outrun a placement update.
+// A stride moves only the trailing lens, entirely outside the viewport.
+fn glass_cells(count: usize, viewport_width: f64, stride: f64, base: i64) -> Vec<MarqueeCell> {
+    let (visible, _, margin) = rail_window(count, viewport_width, stride);
+    let size = visible + 2 * margin;
+    let first = if count as f64 * stride > viewport_width {
+        base - margin as i64
+    } else {
+        0
+    };
+    (0..size)
+        .map(|slot_index| {
+            let virtual_index = first + (slot_index as i64 - first).rem_euclid(size as i64);
+            MarqueeCell {
+                slot_index,
+                virtual_index,
+                x_px: virtual_index as f64 * stride,
+            }
+        })
+        .collect()
+}
+
 fn reconcile_cells(
     mut cells: Vec<MarqueeCell>,
     count: usize,
@@ -428,13 +477,9 @@ fn reconcile_cells(
         return cells;
     }
     // Native scrolling can move several screens between geometry updates.
-    // Position a third of the spare slots ahead in each direction and leave
-    // the rest parked for reversals. This doesn't enlarge the paint viewport
-    // or start clocks on offscreen illustrations.
-    let visible = ((viewport_width / stride).ceil() as usize)
-        .saturating_add(1) // the viewport can begin partway through a card
-        .min(count);
-    let lead = (count - visible) / 3;
+    // Park spare slots for reversals. Preparing positions doesn't enlarge
+    // the paint viewport or start clocks on offscreen illustrations.
+    let (visible, lead, _) = rail_window(count, viewport_width, stride);
     let first = if count as f64 * stride > viewport_width {
         base - lead as i64
     } else {
@@ -1091,6 +1136,30 @@ mod tests {
     }
 
     #[test]
+    fn glass_reuses_slots_across_strides_reversals_and_jumps() {
+        for (width, stride) in [(390., 322.6), (1280., 393.), (1920., 393.)] {
+            for base in [-210, -1, 0, 46, 1024] {
+                let cards = reconcile_cells(vec![], 47, width, stride, base);
+                let panes = glass_cells(47, width, stride, base);
+                assert!(panes.len() < cards.len());
+                for pane in &panes {
+                    assert!(cards.iter().any(|card| card.x_px == pane.x_px));
+                }
+                for direction in [-1, 1] {
+                    let next = glass_cells(47, width, stride, base + direction);
+                    assert_eq!(panes.iter().zip(&next).filter(|(a, b)| a != b).count(), 1);
+                }
+            }
+        }
+        for count in 0..=4 {
+            assert!(
+                glass_cells(count, 1920., 393., 47)
+                    == reconcile_cells(vec![], count, 1920., 393., 47)
+            );
+        }
+    }
+
+    #[test]
     fn unready_or_nonfinite_geometry_does_not_allocate_a_window() {
         for width in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert_eq!(ready_marquee_stride(width, 24.0, (1280.0, 522.0)), None);
@@ -1182,22 +1251,28 @@ mod tests {
         let count = include_str!("feature_gallery.pax").matches("<FeatureCard ").count();
         for (width, stride) in [
             (390., COMPACT_CARD_WIDTH_PX + CARD_GAP_PX),
+            (760., DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX),
             (1280., DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX),
             (1920., DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX),
+            (2560., DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX),
+            (3840., DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX),
         ] {
             let mut cells = vec![];
             for base in (-80..80).chain((-80..80).rev()) {
                 let previous = cells.clone();
                 cells = reconcile_cells(cells, count, width, stride, base);
-                // Three coalesced 1,250px wheel deltas can arrive before Pax
-                // gets a chance to move slots. Check both directions at rest.
-                for dx in [-3750., 3750.] {
-                    let left = (base as f64 + 0.9) * stride + dx;
+                let panes = glass_cells(count, width, stride, base);
+                let travel = if width < COMPACT_BREAKPOINT_PX { 3750. } else { 7000. };
+                for dx in [-travel, -3750., 3750., travel] {
+                    // Start against the leading edge in either direction.
+                    let phase = if dx < 0. { 0. } else { 0.999 };
+                    let left = (base as f64 + phase) * stride + dx;
                     let first = (left / stride).floor() as i64;
                     let end = ((left + width) / stride).ceil() as i64;
                     for index in first..end {
                         let slot = index.rem_euclid(count as i64) as usize;
                         assert_eq!(cells[slot].virtual_index, index);
+                        assert!(panes.iter().any(|pane| pane.x_px == cells[slot].x_px));
                     }
                 }
                 let moved = cells.iter().zip(previous).filter(|(a, b)| a.x_px != b.x_px);
@@ -1236,8 +1311,9 @@ mod tests {
         for base in [85, 41, 107, 25, 100, 42, 86, 43] {
             let before = cells.clone();
             cells = reconcile_cells(cells, 43, 1280.0, 374.0, base);
-            // Five potentially visible slots and twelve parked ahead on each side.
-            let required = base - 12..base + 17;
+            // Five visible slots and a maximum of sixteen ahead on each side
+            // leave six parked for reversals in this 43-card fixture.
+            let required = base - 16..base + 21;
             for index in required.clone() {
                 assert!(cells.iter().any(|c| c.virtual_index == index));
             }

@@ -60,21 +60,8 @@ pub fn patch_liquid_glass_if_needed(
     )
 }
 
-// Converts computed world opacity into the relative opacity expected by native hosts.
 pub fn native_surface_opacity(expanded_node: &ExpandedNode, context: &RuntimeContext) -> f64 {
-    let opacity = expanded_node.computed_opacity.get().clamp(0.0, 1.0);
-    let Some(parent_frame_id) = expanded_node.parent_frame.get() else {
-        return opacity;
-    };
-    let Some(parent_frame) = context.get_expanded_node_by_eid(parent_frame_id) else {
-        return opacity;
-    };
-    let parent_opacity = parent_frame.computed_opacity.get().clamp(0.0, 1.0);
-    if parent_opacity <= f64::EPSILON {
-        0.0
-    } else {
-        (opacity / parent_opacity).clamp(0.0, 1.0)
-    }
+    expanded_node.native_surface_opacity(context)
 }
 
 // Detached mask artwork invalidates its owner through mark_canvas_node_dirty.
@@ -155,6 +142,8 @@ pub fn begin_bounded_canvas_node(
         f64::INFINITY,
     ));
 
+    #[cfg(feature = "shaders")]
+    let coverage_bounds = context.backdrop_draw_bounds(layer_id, coverage_bounds);
     if !rc.begin_node_with_bounds(
         layer_id,
         node_id,

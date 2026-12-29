@@ -95,6 +95,10 @@ pub struct ExampleHost {
     pub source_tab_pool_density: Property<Option<f64>>,
     /// Optional painted face for the source tab. None keeps the contrasting chrome color.
     pub source_tab_fill: Property<Option<Fill>>,
+    /// Tint for a clear Liquid Glass tab on GPU with the `shaders` feature.
+    /// Glass draws over any explicit `source_tab_fill` and replaces the rim and textures.
+    /// Defaults to None.
+    pub source_tab_glass_tint: Property<Option<Color>>,
     /// Present the source viewer beside the preview (default true).
     /// When false, View Source still toggles `drawer_open`, but the caller must
     /// mount an `ExampleSourceViewer` elsewhere, such as above a page Scroller.
@@ -137,6 +141,7 @@ impl Default for ExampleHost {
             source_tab_cloud_density: Property::new(None),
             source_tab_pool_density: Property::new(None),
             source_tab_fill: Property::new(None),
+            source_tab_glass_tint: Property::new(None),
             inline_source_viewer: Property::new(true),
             _drawer_width_px: Property::new(DESKTOP_DRAWER_WIDTH_PX),
             _drawer_progress: Property::new(0.0),
@@ -450,6 +455,10 @@ pub struct ExampleSourceViewer {
     pub source_tab_pool_density: Property<Option<f64>>,
     /// Optional painted face for the source tab. None keeps the contrasting chrome color.
     pub source_tab_fill: Property<Option<Fill>>,
+    /// Tint for a clear Liquid Glass tab on GPU with the `shaders` feature.
+    /// Glass draws over any explicit `source_tab_fill` and replaces the rim and textures.
+    /// Defaults to None.
+    pub source_tab_glass_tint: Property<Option<Color>>,
     /// Show the page-edge close tab (default true). Set false when the caller
     /// already supplies a persistent `ExampleSourceToggle`, as `ExampleHost` does.
     pub show_close_tab: Property<bool>,
@@ -480,6 +489,7 @@ impl Default for ExampleSourceViewer {
             source_tab_cloud_density: Property::new(None),
             source_tab_pool_density: Property::new(None),
             source_tab_fill: Property::new(None),
+            source_tab_glass_tint: Property::new(None),
             show_close_tab: Property::new(true),
             _defer_hidden_tabs: Property::new(false),
             _initial_tab_count: Property::default(),
@@ -633,8 +643,14 @@ pub struct ExampleSourceToggle {
     pub source_tab_pool_density: Property<Option<f64>>,
     /// Optional painted face for the source tab. None keeps the contrasting chrome color.
     pub source_tab_fill: Property<Option<Fill>>,
+    /// Tint for a clear Liquid Glass tab on GPU with the `shaders` feature.
+    /// Glass draws over any explicit `source_tab_fill` and replaces the rim and textures.
+    /// Defaults to None.
+    pub source_tab_glass_tint: Property<Option<Color>>,
     /// Two-way bind to the owning source viewer's open state.
     pub open: Property<bool>,
+    // Keep the painted tab in builds without shader support, even on GPU.
+    pub _glass_supported: Property<bool>,
     // Animate a scalar, not PathElement commands (which interpolate discretely).
     pub _open_progress: Property<f64>,
     pub _target_open: Property<bool>,
@@ -642,6 +658,7 @@ pub struct ExampleSourceToggle {
 
 impl ExampleSourceToggle {
     pub fn on_mount(&mut self, _ctx: &NodeContext) {
+        self._glass_supported.set(cfg!(feature = "shaders"));
         // A separately mounted mobile viewer also folds its tip inward on entry.
         self.sync_open_state();
     }

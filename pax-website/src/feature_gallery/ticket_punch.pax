@@ -1,6 +1,6 @@
 <Group width=100% height=100%>
     <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
-    <Group x={(28 + self.position * 80)px} y={(9 + self.press * 12)px} width=58px height=31px>
+    <Group x={(28 + self.stop_index * 80)px} y={(9 + self.press * 12)px} width=58px height=31px>
         <Rectangle class="graphite" x=22px y=14px width=13px height=14px corner_radius=2/>
         <Rectangle class="silver" x=6px y=6px width=46px height=13px corner_radius=5/>
         <Ellipse class="ink" x=24px y=8px width=8px height=8px/>

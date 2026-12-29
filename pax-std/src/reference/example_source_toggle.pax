@@ -14,31 +14,47 @@
             align_vertical: TextAlignVertical::Center
             align_horizontal: TextAlignHorizontal::Center
         }>{self.open ? "×" : "VIEW SOURCE"}</Button>
-    // Keep only the animated paint on its own Web surface. The native button
-    // belongs to the host, and the shader must not repaint the host's preview.
-    <Scroller width=100% height=100% scroll_width=100% scroll_height=100% _raycastable=false>
-        // Fold the convex tip into a concave notch through a flat edge. Move the
-        // shoulders too, keeping the leftmost point at x=0 throughout the morph.
-        <ButtonRim width=100% height=100%
-            enabled={self.source_tab_rim || self.source_tab_pool_density != None || self.source_tab_cloud_density != None}
-            surface_only={!self.source_tab_rim} cloud_density={self.source_tab_cloud_density} pool_density={self.source_tab_pool_density}>
-            <Path width=100% height=100% fill={self.source_tab_fill ?? (self.chrome_light_mode ? BLACK : WHITE)} elements={[
-                PathElement::Point((Math::max(0, 8 - 16 * self._open_progress))px, 0%),
-                PathElement::Line,
-                PathElement::Point(100%, 0%),
-                PathElement::Line,
-                PathElement::Point(100%, 100%),
-                PathElement::Line,
-                PathElement::Point((Math::max(0, 8 - 16 * self._open_progress))px, 100%),
-                PathElement::Line,
-                PathElement::Point((Math::max(0, 16 * self._open_progress - 8))px, 50%),
-                PathElement::Close
-            ]}/>
-        </ButtonRim>
-    </Scroller>
+    if @gpu && self._glass_supported && self.source_tab_glass_tint != None {
+        // Keep the lens on the preview canvas. An isolated tab Scroller
+        // would leave the shader with no artwork behind the clip.
+        <Mask width=100% height=100% _raycastable=false>
+            <LiquidGlass width=100% height=100% variant=LiquidGlassVariant::Clear tint={self.source_tab_glass_tint}>
+                <Group width=100% height=100% _raycastable=false/>
+            </LiquidGlass>
+            <Path class="tab_shape" fill=BLACK/>
+        </Mask>
+        if self.source_tab_fill != None {
+            <Path class="tab_shape" fill={self.source_tab_fill ?? TRANSPARENT} _raycastable=false/>
+        }
+    } else {
+        // Isolate animated surface paint so it can update independently of the preview.
+        <Scroller width=100% height=100% scroll_width=100% scroll_height=100% _raycastable=false>
+            <ButtonRim width=100% height=100%
+                enabled={self.source_tab_rim || self.source_tab_pool_density != None || self.source_tab_cloud_density != None}
+                surface_only={!self.source_tab_rim} cloud_density={self.source_tab_cloud_density} pool_density={self.source_tab_pool_density}>
+                <Path class="tab_shape" fill={self.source_tab_fill ?? (self.chrome_light_mode ? BLACK : WHITE)}/>
+            </ButtonRim>
+        </Scroller>
+    }
 </Group>
 
 @settings {
     @mount: on_mount
     @pre_render: on_pre_render
+    // The tip folds into a notch through a flat edge. The leftmost point stays at x=0.
+    .tab_shape {
+        width: 100% height: 100%
+        elements: {[
+            PathElement::Point((Math::max(0, 8 - 16 * self._open_progress))px, 0%),
+            PathElement::Line,
+            PathElement::Point(100%, 0%),
+            PathElement::Line,
+            PathElement::Point(100%, 100%),
+            PathElement::Line,
+            PathElement::Point((Math::max(0, 8 - 16 * self._open_progress))px, 100%),
+            PathElement::Line,
+            PathElement::Point((Math::max(0, 16 * self._open_progress - 8))px, 50%),
+            PathElement::Close
+        ]}
+    }
 }

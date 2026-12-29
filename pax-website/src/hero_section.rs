@@ -1,4 +1,4 @@
-use crate::scroll_story::{follow_exit, Exit};
+use crate::scroll_story::follow_exit;
 use crate::{site_shell::LogoNavigation, GetStarted, GlassAction, HeroCurtain, RotatingHeadline, SiteLogo, SiteTheme};
 use pax_kit::*;
 
@@ -45,21 +45,14 @@ pub struct HeroSection {
     pub _logo_return_pending: Property<bool>,
     pub scroll_y: Property<f64>,
     pub exit_playhead: Property<f64>,
-    pub lift_logo: Property<f64>,
     pub track_heading: Property<f64>,
     pub track_declare: Property<f64>,
     pub track_ship: Property<f64>,
     pub track_website: Property<f64>,
-    pub track_start: Property<f64>,
-    pub track_github: Property<f64>,
-    pub track_snippet: Property<f64>,
     pub lift_heading: Property<f64>,
     pub lift_declare: Property<f64>,
     pub lift_ship: Property<f64>,
     pub lift_website: Property<f64>,
-    pub lift_start: Property<f64>,
-    pub lift_github: Property<f64>,
-    pub lift_snippet: Property<f64>,
     pub reduced_motion: Property<bool>,
 }
 
@@ -123,7 +116,7 @@ impl HeroSection {
             f64::eq,
         );
         self.exit_playhead.replace_with(follow_exit(
-            ctx.elapsed_millis.clone(), target, self.reduced_motion.local(), Exit::Hero,
+            ctx.elapsed_millis.clone(), target, self.reduced_motion.local(),
         ));
         if let Ok(present) = ctx.with_store(|nav: &mut LogoNavigation| nav.hero_present.clone()) {
             present.local().set(true);
@@ -308,9 +301,6 @@ impl HeroSection {
             (&self.track_declare, &self.lift_declare),
             (&self.track_ship, &self.lift_ship),
             (&self.track_website, &self.lift_website),
-            (&self.track_start, &self.lift_start),
-            (&self.track_github, &self.lift_github),
-            (&self.track_snippet, &self.lift_snippet),
         ] {
             let input = track.local();
             let deps = [input.untyped()];
@@ -406,31 +396,6 @@ impl HeroSection {
                 &[home.untyped()],
                 PartialEq::eq,
             ));
-        let anchor = home.clone();
-        let scroll = self.scroll_y.local();
-        let reduced = self.reduced_motion.local();
-        let depart = self.portal_departure.local();
-        let deps = [
-            anchor.untyped(),
-            scroll.untyped(),
-            reduced.untyped(),
-            depart.untyped(),
-        ];
-        self.lift_logo
-            .replace_with(LocalProperty::computed_with_cutoff(
-                move || {
-                    if reduced.get() {
-                        0.
-                    } else {
-                        anchor
-                            .get()
-                            .map_or(0., |home| home.lift(scroll.get(), depart.get()))
-                    }
-                },
-                &deps,
-                PartialEq::eq,
-            ));
-
         let scroll = self.scroll_y.local();
         let hidden = nav.hidden.local();
         let bottom = nav.nav_bottom;
@@ -516,16 +481,6 @@ impl LogoHome {
     // Keep the painted outsets offscreen even on a jump back to zero.
     fn travel(self) -> f64 {
         self.top.max(0.) + self.height * 1.4 + 96.
-    }
-
-    fn lift(self, scroll: f64, departure: f64) -> f64 {
-        let finish = (self.top + self.height - 40.).max(1.);
-        let start = (finish - (self.height * 0.7).clamp(48., 120.)).max(0.);
-        let offset = scroll + self.travel() * departure;
-        if !offset.is_finite() {
-            return 0.;
-        }
-        ((offset - start) / (finish - start)).clamp(0., 1.)
     }
 
     fn dock_request(self, scroll: f64, nav_bottom: f64) -> Option<bool> {
@@ -647,7 +602,7 @@ mod portal_tests {
         pax_kit::api::properties::register_millis(&clock);
         let target = LocalProperty::new(start);
         let pose = follow_exit(
-            clock.clone(), target.clone(), LocalProperty::new(false), Exit::Hero,
+            clock.clone(), target.clone(), LocalProperty::new(false),
         );
         assert_eq!(rendered(&pose), start);
         (clock, target, pose)
@@ -761,7 +716,7 @@ mod portal_tests {
         let target = LocalProperty::new(500.);
         let reduced = LocalProperty::new(false);
         let pose = follow_exit(
-            clock.clone(), target.clone(), reduced.clone(), Exit::Hero,
+            clock.clone(), target.clone(), reduced.clone(),
         );
         assert_eq!(rendered(&pose), 500.);
         target.set(0.);
@@ -860,18 +815,14 @@ mod portal_tests {
     }
 
     #[test]
-    fn logo_lift_seeks_independently_of_docking_and_resamples_after_resize() {
+    fn logo_travel_and_dock_threshold_resample_after_resize() {
         let home = LogoHome {
             top: 100.,
             height: 100.,
         };
-        for (offset, lift) in [(125., 0.5), (1000., 1.), (125., 0.5), (0., 0.)] {
-            assert_eq!(home.lift(offset, 0.), lift);
-        }
-        assert_eq!(home.lift(0., 1.), 1.);
-        assert_eq!(home.lift(f64::NAN, 0.), 0.);
         let resized = LogoHome { top: 170., ..home };
-        assert_eq!(resized.lift(125., 0.), 0.);
+        assert_eq!(resized.travel() - home.travel(), 70.);
+        assert_eq!(home.dock_request(100., 66.), Some(true));
         assert_eq!(resized.dock_request(100., 66.), None);
         assert_eq!(resized.dock_request(100., 70.), Some(true));
     }

@@ -1,0 +1,241 @@
+// Near ridge. The silhouettes give a sharp vertical reference at the sides of each pane.
+<Path width=100% height=100% fill=@gradient {
+    linear: {
+        start: [0%, 0%],
+        end: [0%, 100%],
+    },
+    0%: rgb(25, 34, 69),
+    65%: rgb(13, 20, 41),
+    100%: rgb(10, 16, 33),
+}
+    elements=[
+        PathElement::Point(0%, 48%),
+        PathElement::Cubic(17%, 54%, 22%, 59%, 36%, 59%),
+        PathElement::Point(49%, 65%),
+        PathElement::Cubic(61%, 60%, 77%, 59%, 91%, 49%),
+        PathElement::Point(100%, 48%),
+        PathElement::Line,
+        PathElement::Point(100%, 100%),
+        PathElement::Line,
+        PathElement::Point(0%, 100%),
+        PathElement::Close
+    ]/>
+<Group width=100% height=100%>
+    <Path class="pine" x=6% y=51% width=62px height=19%/>
+    <Path class="pine" x=11% y=53% width=36px height=13%/>
+    <Path class="pine" x=15% y=55% width=48px height=21%/>
+    <Path class="pine" x=19% y=57% width=34px height=11%/>
+    <Path class="pine" x=24% y=59% width=25px height=9%/>
+    <Path class="pine" x=79% y=57% width=26px height=10%/>
+    <Path class="pine" x=83% y=56% width=40px height=17%/>
+    <Path class="pine" x=88% y=53% width=28px height=13%/>
+    <Path class="pine" x=92% y=53% width=62px height=24%/>
+    <Path class="pine" x=99% y=52% width=48px height=21%/>
+</Group>
+// Reflected light runs down the narrow valley between the two samples.
+<Group x={(20 + self.sun_fraction * 60)%} y=55% anchor=[50%, 0%] width=24% height=11%>
+    for i in 0..14 {
+        <Rectangle x={(50 + (i * 17 %% 29) - 14)%} y={(i * 7)%} anchor=50% width={(12 + (i * 29 %% 53))%} height={i %% 3 == 0 ? 2px : 1px}
+            fill=rgba(255, 223, 165, 154)/>
+    }
+</Group>
+<Rectangle y=54% anchor_y=0% width=100% height=12% fill=@gradient {
+    linear: {
+        start: [0%, 0%],
+        end: [0%, 100%],
+    },
+    0%: rgb(253, 162, 133),
+    28%: rgb(180, 110, 141),
+    76%: rgb(76, 66, 123),
+    100%: rgb(38, 44, 90),
+}/>
+// Three ranges, with fine sunlit edges visible through the glass.
+<Path width=100% height=100% fill=rgb(62, 52, 108) elements=[
+    PathElement::Point(0%, 41%),
+    PathElement::Line,
+    PathElement::Point(10%, 47%),
+    PathElement::Line,
+    PathElement::Point(16%, 46%),
+    PathElement::Line,
+    PathElement::Point(29%, 52%),
+    PathElement::Line,
+    PathElement::Point(40%, 54%),
+    PathElement::Line,
+    PathElement::Point(0%, 54%),
+    PathElement::Close,
+    PathElement::Point(60%, 54%),
+    PathElement::Line,
+    PathElement::Point(74%, 49%),
+    PathElement::Line,
+    PathElement::Point(78%, 50%),
+    PathElement::Line,
+    PathElement::Point(93%, 42%),
+    PathElement::Line,
+    PathElement::Point(100%, 41%),
+    PathElement::Line,
+    PathElement::Point(100%, 54%),
+    PathElement::Close
+]/>
+<Path width=100% height=100% fill=@gradient {
+    linear: {
+        start: [0%, 0%],
+        end: [0%, 100%],
+    },
+    0%: rgb(104, 69, 136),
+    100%: rgb(202, 102, 130),
+}
+    stroke={
+        paint: rgb(255, 208, 155)
+        width: 1.5px
+    } elements=[
+        PathElement::Point(0%, 42%),
+        PathElement::Line,
+        PathElement::Point(9%, 37%),
+        PathElement::Line,
+        PathElement::Point(15%, 43%),
+        PathElement::Line,
+        PathElement::Point(21%, 41%),
+        PathElement::Line,
+        PathElement::Point(24%, 38%),
+        PathElement::Line,
+        PathElement::Point(32%, 46%),
+        PathElement::Line,
+        PathElement::Point(36%, 45%),
+        PathElement::Line,
+        PathElement::Point(45%, 52%),
+        PathElement::Line,
+        PathElement::Point(52%, 53%),
+        PathElement::Line,
+        PathElement::Point(62%, 45%),
+        PathElement::Line,
+        PathElement::Point(66%, 46%),
+        PathElement::Line,
+        PathElement::Point(75%, 37%),
+        PathElement::Line,
+        PathElement::Point(83%, 44%),
+        PathElement::Line,
+        PathElement::Point(94%, 35%),
+        PathElement::Line,
+        PathElement::Point(100%, 37%),
+        PathElement::Line,
+        PathElement::Point(100%, 57%),
+        PathElement::Line,
+        PathElement::Point(0%, 57%),
+        PathElement::Close
+    ]/>
+<Path width=100% height=100% fill=rgb(239, 130, 127) elements=[
+    PathElement::Point(0%, 44%),
+    PathElement::Line,
+    PathElement::Point(24%, 42%),
+    PathElement::Line,
+    PathElement::Point(28%, 38%),
+    PathElement::Line,
+    PathElement::Point(33%, 41%),
+    PathElement::Line,
+    PathElement::Point(37%, 39%),
+    PathElement::Line,
+    PathElement::Point(46%, 49%),
+    PathElement::Line,
+    PathElement::Point(53%, 48%),
+    PathElement::Line,
+    PathElement::Point(58%, 44%),
+    PathElement::Line,
+    PathElement::Point(64%, 39%),
+    PathElement::Line,
+    PathElement::Point(68%, 42%),
+    PathElement::Line,
+    PathElement::Point(73%, 40%),
+    PathElement::Line,
+    PathElement::Point(100%, 45%),
+    PathElement::Line,
+    PathElement::Point(100%, 56%),
+    PathElement::Line,
+    PathElement::Point(0%, 56%),
+    PathElement::Close
+]/>
+// Move the disc, glow and finely spaced rings together when scrubbing the slider.
+<Group x={(20 + self.sun_fraction * 60)%} y=42% anchor=50%
+    width={(Math::min(@viewport.width * 0.28, Math::min(202, Math::max(@viewport.width < 560 ? 640 : 410, @viewport.height) * 0.22)))px}
+    height={(Math::min(@viewport.width * 0.28, Math::min(202, Math::max(@viewport.width < 560 ? 640 : 410, @viewport.height) * 0.22)))px}>
+    <Ellipse width=100% height=100% fill=@gradient {
+        linear: {
+            start: [0%, 0%],
+            end: [0%, 100%],
+        },
+        0%: rgb(255, 253, 224),
+        50%: rgb(255, 233, 159),
+        100%: rgb(255, 168, 99),
+    }/>
+    for ring in 0..4 {
+        <Ellipse x=50% y=50% width={(116 + ring * 14)%} height={(116 + ring * 14)%} fill=TRANSPARENT stroke={
+            paint: rgba(255, 241, 206, 150)
+            width: 1px
+        }/>
+    }
+    <Ellipse x=50% y=50% width=660px height=660px fill=@gradient {
+        radial: {
+            start: [50%, 50%],
+            end: [50%, 50%],
+            radius: 330,
+        },
+        0%: rgba(255, 191, 91, 235),
+        38%: rgba(255, 147, 77, 115),
+        100%: rgba(255, 103, 86, 0),
+    }/>
+</Group>
+for star in 0..48 {
+    <Ellipse x={(2 + (star * 37 %% 97))%} y={(2 + ((star * star * 13 + star * 7) %% 37))%} width={star %% 5 == 0 ? 2px : 1px}
+        height={star %% 5 == 0 ? 2px : 1px} fill=rgba(255, 246, 219, 192)/>
+}
+<Rectangle width=100% height=100% fill=@gradient {
+    linear: {
+        start: [0%, 0%],
+        end: [0%, 100%],
+    },
+    0%: rgb(12, 22, 57),
+    16%: rgb(44, 54, 113),
+    28%: rgb(115, 85, 161),
+    38%: rgb(231, 112, 139),
+    46%: rgb(255, 183, 104),
+    55%: rgb(255, 222, 163),
+    100%: rgb(10, 16, 33),
+}/>
+
+@settings {
+    .pine {
+        anchor: [50%, 100%]
+        fill: rgb(25, 34, 69)
+        elements: [
+            PathElement::Point(50%, 0%),
+            PathElement::Line,
+            PathElement::Point(64%, 29%),
+            PathElement::Line,
+            PathElement::Point(57%, 26%),
+            PathElement::Line,
+            PathElement::Point(76%, 53%),
+            PathElement::Line,
+            PathElement::Point(64%, 47%),
+            PathElement::Line,
+            PathElement::Point(88%, 76%),
+            PathElement::Line,
+            PathElement::Point(72%, 69%),
+            PathElement::Line,
+            PathElement::Point(100%, 100%),
+            PathElement::Line,
+            PathElement::Point(0%, 100%),
+            PathElement::Line,
+            PathElement::Point(28%, 69%),
+            PathElement::Line,
+            PathElement::Point(12%, 76%),
+            PathElement::Line,
+            PathElement::Point(36%, 47%),
+            PathElement::Line,
+            PathElement::Point(24%, 53%),
+            PathElement::Line,
+            PathElement::Point(43%, 26%),
+            PathElement::Line,
+            PathElement::Point(36%, 29%),
+            PathElement::Close
+        ]
+    }
+}

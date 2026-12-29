@@ -30,6 +30,10 @@ pub mod authoring_section;
 #[cfg(feature = "app")]
 pub mod charge_smoke;
 #[cfg(feature = "app")]
+pub mod charcoal_panel;
+#[cfg(feature = "app")]
+pub mod marquee_arrow;
+#[cfg(feature = "app")]
 pub mod pleated_blind;
 #[cfg(feature = "app")]
 pub mod demolition;
@@ -85,7 +89,7 @@ pub mod runtime_section;
 #[cfg(feature = "app")]
 mod section_layout;
 #[cfg(feature = "app")]
-mod copy_fade;
+mod reading_area;
 #[cfg(feature = "app")]
 mod scroll_story;
 #[cfg(feature = "app")]

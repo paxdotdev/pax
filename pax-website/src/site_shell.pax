@@ -14,27 +14,41 @@ if self.has_hero && !self.hide_nav && self.nav_logo_entry > 0.0 && @gpu {
             <StayInLoop width=100% height=100% light_mode={self.light_mode} open=bind:self.updates_open/>
         }
         <Group x={(self.safe_left)px} width={100% - (self.safe_left + self.safe_right)px} height=100% @mount=self.prepare_nav>
-            // This fixed clip has no scroll range. Park it offscreen only when fully hidden,
-            // so it can't intercept the hero while its logo twin remains mounted.
-            <Scroller id=site_nav x=50% y={(self.nav_reveal > 0 ? self.safe_top + self.island_gap : -self.island_height)px}
-                width={(self.island_width)px} height={self.menu_open ? 204px : (self.island_height)px}
-                scroll_width=100% scroll_height=100%>
-                <Frame y={((self.nav_reveal - 1) * self.island_height)px} width=100% height=100% corner_radius=26>
-                    <SiteHeader updates_open=bind:self.updates_open menu_open=bind:self.menu_open
-                        light_mode={self.light_mode} width=100% height=100% show_logo={!self.has_hero}
-                        controls_visible={!self.hide_nav && self.nav_reveal > 0.001}
-                        prepare_links={self.has_hero && !self.hide_nav} font_url="/assets/fonts/Manrope.ttf">
-                        if self.has_hero {
-                            <Group x={50% - ((1 - self.nav_logo_entry) * 110)px} y=50% anchor=50% width=100% height=100%
-                                scale={(135 - 35 * self.nav_logo_entry)%} rotate={(16 * (1 - self.nav_logo_entry))deg}>
-                                <SiteLogo id=nav_portal_logo light_mode={self.light_mode} width=100% height=100% progress=1
-                                    radiance_enabled=true light_x={self.nav_light_x} light_y={self.nav_light_y} brightness=1.7
-                                    _raycastable=false/>
-                            </Group>
-                        }
-                    </SiteHeader>
-                </Frame>
-            </Scroller>
+            // Move the lens and foreground together. Park the entire island
+            // above the viewport while the hero owns the logo.
+            <Group x=50% width={(self.island_width)px} height={(self.island_height)px}
+                y={(@web && @gpu ? self.nav_reveal * (self.safe_top + self.island_gap + self.island_height) - self.island_height :
+                    (self.nav_reveal > 0 ? self.safe_top + self.island_gap : -self.island_height))px}>
+                <Scroller id=site_nav
+                    width=100% height={self.menu_open ? 204px : 100%}
+                    scroll_width=100% scroll_height=100%>
+                    <Frame y={@web && @gpu ? 0px : ((self.nav_reveal - 1) * self.island_height)px} width=100% height=100% corner_radius=26>
+                        <SiteHeader glass_backing={@web && @gpu} updates_open=bind:self.updates_open menu_open=bind:self.menu_open
+                            light_mode={@web && @gpu ? false : self.light_mode} width=100% height=100% show_logo={!self.has_hero}
+                            controls_visible={!self.hide_nav && self.nav_reveal > 0.001}
+                            prepare_links={self.has_hero && !self.hide_nav} font_url="/assets/fonts/Manrope.ttf">
+                            if self.has_hero {
+                                <Group x={50% - ((1 - self.nav_logo_entry) * 110)px} y=50% anchor=50% width=100% height=100%
+                                    scale={(135 - 35 * self.nav_logo_entry)%} rotate={(16 * (1 - self.nav_logo_entry))deg}>
+                                    <SiteLogo id=nav_portal_logo light_mode={@web && @gpu ? false : self.light_mode} width=100% height=100% progress=1
+                                        radiance_enabled=true light_x={self.nav_light_x} light_y={self.nav_light_y} brightness=1.7
+                                        _raycastable=false/>
+                                </Group>
+                            }
+                        </SiteHeader>
+                    </Frame>
+                </Scroller>
+                // A separate, island-sized pane keeps the browser backdrop above
+                // the page and below both the canvas logo and the native links.
+                if @web && @gpu {
+                    <Scroller width=100% height=100% scroll_width=100% scroll_height=100% _raycastable=false>
+                        <LiquidGlass width=100% height=100% variant=LiquidGlassVariant::Clear
+                            tint={SiteTheme::nav_glass()}>
+                            <Group width=100% height=100% corner_radius=26 _raycastable=false/>
+                        </LiquidGlass>
+                    </Scroller>
+                }
+            </Group>
             if self.menu_open {
                 <EventBlocker width=100% height=100% background=TRANSPARENT @click=self.dismiss_menu/>
             }

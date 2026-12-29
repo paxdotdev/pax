@@ -1,7 +1,7 @@
 use crate::{SiteTheme, WaveAction};
 use pax_kit::*;
 
-/// Action surface lit by the shell lights and any direct light in its section.
+/// Hero and footer links swap the solid white and dark glass faces with the panel theme.
 #[pax]
 #[file("glass_action.pax")]
 pub struct GlassAction {

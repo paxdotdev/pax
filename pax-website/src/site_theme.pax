@@ -47,7 +47,7 @@
                 FontStyle::Normal,
                 FontWeight::Normal)
             font_size: {@viewport.width < 760 ? 16px : 18px}
-            fill: {SiteTheme::muted(self.light_mode)}
+            fill: {SiteTheme::secondary_ink(self.light_mode, self.on_glass)}
             align_vertical: TextAlignVertical::Top
             align_horizontal: {self.editorial_align}
             align_multiline: {self.editorial_align}
@@ -106,8 +106,7 @@
         fill: {paint: {SiteTheme::rule(self.light_mode)}, material: {Material::unlit()}}
     }
     .site_source_tab {
-        source_tab_rim: false
-        source_tab_pool_density: {self.light_mode ? None : Some(1.7)}
-        source_tab_fill: {SiteTheme::action_surface(self.light_mode, @gpu)}
+        source_tab_glass_tint: {SiteTheme::source_tab_tint(self.light_mode)}
+        source_tab_fill: {SiteTheme::source_tab_face(self.light_mode, @gpu)}
     }
 }

@@ -299,6 +299,55 @@ Use `property_requires_input_recompute` to exclude properties only when they
 cannot affect input geometry or scrolling. Prepared shapes must not own live
 nodes or subscriptions. Use `ctx.raycast` to query input geometry.
 
+<a id="web-overlay-backdrops"></a>
+### Web compositor backdrops
+
+With the `shaders` feature, an `InstanceNode` can offer a rounded backdrop for
+the Web GPU renderer. Use `Layer::DontCare` for a layout-only backing, or
+add the hook to a `Layer::Canvas` leaf with a
+[backdrop shader](shaders-gpu-effects.md#shader-primitives). For example,
+add this method to the primitive's `InstanceNode` implementation.
+
+```rust,ignore
+fn compositor_effect(&self, _: &ExpandedNode) -> Option<pax_runtime::api::CompositorEffect> {
+    Some(pax_runtime::api::CompositorEffect {
+        corner_radius: 24.0,
+        blur: 6.0,
+        saturation: 1.2,
+        tint: [0.08, 0.09, 0.12, 0.4],
+        edge_light: 0.15,
+        ..Default::default()
+    })
+}
+```
+
+The Web GPU renderer can use this effect on a flat viewport `Overlay`
+or a flat surface whose native parent is its nearest `Scroller`, including
+a nested Scroller. Keep the foreground separate and avoid an intervening
+`Frame`, `Mask` or subtree shader. The surface follows normal native
+occlusion. See [fixed and scrolling glass](compositing-effects.md#glass-above-scrolling-content)
+for both placements and the limits of translucent foreground paint.
+
+Other placements retain the primitive's ordinary rendering. For example,
+a canvas leaf outside either host keeps its WGSL backdrop shader.
+The compositor never receives the shader program.
+Set `edge_light` between 0 and 1 to lighten the perimeter and let more
+backdrop color through the tint there. The default of zero keeps the tint
+uniform. This highlight also works without displacement.
+
+For optional refraction, set `displacement` to a `DisplacementMap` of
+interleaved X and Y bytes. The map stretches across the local box.
+Each channel offsets the sample by `scale * (byte / 255 - 0.5)` logical
+pixels. The browser blurs the backdrop first, then displaces the sample
+before applying saturation and tint. Provide a useful appearance without
+displacement.
+
+Return `None` to disable the effect. The default mount hook observes
+typed properties and local size. Moving the surface reuses
+the field. If you override mount, call
+`pax_runtime::shader_effect::bind_compositor_effect` after expanding children
+for a layout-only backing. Shader leaves use `bind_shader_effect` instead.
+
 ### Native integration and engine changes
 
 A userland primitive can use the existing rendering and runtime interfaces.

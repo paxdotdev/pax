@@ -221,6 +221,60 @@ Type: `Vec`<[`ModifierKeyMessage`](../../../api/internal/pax-message/index.md#mo
 
 ---
 
+### `CompositorEffectPatch`
+Backdrop operations sent together when the visual recipe changes.
+
+#### Properties
+##### `blur`
+Type: `f32`
+
+##### `saturation`
+Type: `f32`
+
+##### `tint`
+Type: [`f32`; 4]
+
+##### `edge_light`
+Type: `f32`
+
+##### `displacement`
+Type: `Option`<`Option`<[`DisplacementMap`](../../../api/internal/pax-message/index.md#displacementmap)>>
+
+---
+
+### `CompositorSurfacePatch`
+A non-interactive, rounded backdrop painted before the node's foreground.
+
+#### Properties
+##### `id`
+Type: `u32`
+
+##### `parent_frame`
+Type: `Option`<`Option`<`u32`>>
+
+##### `z_index`
+Type: `Option`<`i32`>
+
+##### `transform`
+Type: `Option`<`Vec`<`f64`>>
+
+##### `size_x`
+Type: `Option`<`f64`>
+
+##### `size_y`
+Type: `Option`<`f64`>
+
+##### `opacity`
+Type: `Option`<`f64`>
+
+##### `corner_radius`
+Type: `Option`<`f64`>
+
+##### `effect`
+Type: `Option`<[`CompositorEffectPatch`](../../../api/internal/pax-message/index.md#compositoreffectpatch)>
+
+---
+
 ### `ContextMenuInterruptArgs`
 Context-menu interrupt payload.
 
@@ -236,6 +290,26 @@ Type: [`MouseButtonMessage`](../../../api/internal/pax-message/index.md#mousebut
 
 ##### `modifiers`
 Type: `Vec`<[`ModifierKeyMessage`](../../../api/internal/pax-message/index.md#modifierkeymessage)>
+
+---
+
+### `DisplacementMap`
+A normalized offset field sampled over a compositor surface's local bounds.
+Each row holds interleaved X and Y bytes, left to right starting at the top.
+A channel displaces a sample by `scale * (channel / 255 - 0.5)` logical pixels.
+
+#### Properties
+##### `width`
+Type: `u32`
+
+##### `height`
+Type: `u32`
+
+##### `scale`
+Type: `f32`
+
+##### `rg`
+Type: `Vec`<`u8`>
 
 ---
 
@@ -2072,6 +2146,9 @@ A missing generation retires any detached request for this id.
 ##### `GlassSurfaceCreate`([`AnyCreatePatch`](../../../api/internal/pax-message/index.md#anycreatepatch))
 ##### `GlassSurfaceUpdate`([`GlassSurfacePatch`](../../../api/internal/pax-message/index.md#glasssurfacepatch))
 ##### `GlassSurfaceDelete`(`u32`)
+##### `CompositorSurfaceCreate`([`AnyCreatePatch`](../../../api/internal/pax-message/index.md#anycreatepatch))
+##### `CompositorSurfaceUpdate`([`CompositorSurfacePatch`](../../../api/internal/pax-message/index.md#compositorsurfacepatch))
+##### `CompositorSurfaceDelete`(`u32`)
 ##### `ScrollerCreate`([`AnyCreatePatch`](../../../api/internal/pax-message/index.md#anycreatepatch))
 ##### `ScrollerUpdate`([`ScrollerPatch`](../../../api/internal/pax-message/index.md#scrollerpatch))
 ##### `ScrollerDelete`(`u32`)

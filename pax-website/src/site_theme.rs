@@ -5,12 +5,19 @@ use pax_kit::*;
 const DARK_INK: &str = "11110F";
 const LIGHT_INK: &str = "FCF9F2";
 
+const CHARCOAL_ALPHA: i32 = 194;
+
+fn charcoal_tint(alpha: i32) -> Option<Color> {
+    Some(Color::rgba(37.into(), 37.into(), 37.into(), alpha.into()))
+}
+
 #[pax]
 #[has_helpers]
 #[file("site_theme.pax")]
 pub struct SiteTheme {
     pub light_mode: Property<bool>,
     pub editorial_align: Property<TextAlignHorizontal>,
+    pub on_glass: Property<bool>,
 }
 
 #[helpers]
@@ -67,29 +74,62 @@ impl SiteTheme {
         }
     }
 
-    pub fn pool_paint() -> Color {
-        Color::from_hex("EEEEEE")
+    pub fn action_effects(gpu: bool) -> bool {
+        gpu && cfg!(feature = "app")
     }
 
-    pub fn action_density(dark_face: bool) -> Option<f64> {
-        Some(if dark_face { 0.95 } else { 1.5 })
-    }
-
-    pub fn action_amplitude(dark_face: bool, strength: f64) -> Option<f64> {
-        let (idle, active) = if dark_face { (0.18, 0.4) } else { (1.0, 2.2) };
-        Some(idle + (active - idle) * strength.clamp(0.0, 1.0))
-    }
-
-    pub fn action_surface(dark_face: bool, gpu: bool) -> Fill {
-        if gpu && cfg!(feature = "app") {
-            if dark_face {
-                Color::from_hex("0C1116").into()
-            } else {
-                Self::pool_paint().into()
-            }
-        } else {
-            Self::action_face(dark_face)
+    pub fn white_action(strength: f64) -> Fill {
+        let press = (strength.clamp(0.0, 1.0) * 42.).round() as u8;
+        let shade = |r: u8, g: u8, b: u8| (r - press, g - press, b - press);
+        Fill {
+            paint: Property::new(polished_paint([
+                (0.0, shade(245, 244, 243)),
+                (0.22, shade(255, 255, 254)),
+                (0.50, shade(252, 251, 249)),
+                (0.89, shade(224, 225, 228)),
+                (1.0, shade(235, 235, 236)),
+            ])),
+            material: Property::new(Material::unlit()),
+            ..Default::default()
         }
+    }
+
+    pub fn source_tab_face(dark_face: bool, gpu: bool) -> Option<Fill> {
+        if !Self::action_effects(gpu) {
+            return Some(Self::action_face(dark_face));
+        }
+        (!dark_face).then(|| Self::white_action(0.0))
+    }
+
+    pub fn source_tab_tint(dark_face: bool) -> Option<Color> {
+        dark_face.then(|| Self::dark_action_tint(0.0))
+    }
+
+    pub fn charcoal_glass(shader: bool) -> Option<Color> {
+        // The shader reserves 20% of the face for transmitted light.
+        charcoal_tint(if shader { 242 } else { CHARCOAL_ALPHA })
+    }
+
+    pub fn nav_glass() -> Option<Color> {
+        charcoal_tint(CHARCOAL_ALPHA / 2)
+    }
+
+    pub fn secondary_ink(light: bool, glass: bool) -> Color {
+        if glass {
+            Color::from_hex("E5E5E2")
+        } else {
+            Self::muted(light)
+        }
+    }
+
+    pub fn dark_action_tint(strength: f64) -> Color {
+        let shift = 24.0 * strength.clamp(0.0, 1.0);
+        Color::rgba(
+            (14.0 + shift).into(),
+            (18.0 + shift).into(),
+            (28.0 + shift).into(),
+            242.into(),
+        )
     }
 
     pub fn cta_fill(surface: Fill) -> Fill {
@@ -97,19 +137,6 @@ impl SiteTheme {
             opacity: Property::new(1.0.into()),
             ..surface
         }
-    }
-
-    pub fn wave_fill(dark_face: bool, gpu: bool, strength: f64, fallback: Option<Fill>) -> Fill {
-        let surface = if !gpu || !cfg!(feature = "app") {
-            fallback.unwrap_or_else(|| Self::action_surface(dark_face, gpu))
-        } else if dark_face {
-            Self::action_surface(true, true)
-        } else {
-            // Darken the floor, not the reflected light: wave crests can still reach white.
-            let level = (238.0 - 48.0 * strength.clamp(0.0, 1.0)) / 255.0;
-            Color::from_rgba_0_1([level, level, level, 1.0]).into()
-        };
-        Self::cta_fill(surface)
     }
 
     /// A narrow reflection on dark glass keeps the white label readable during the hero sweep.
@@ -229,13 +256,13 @@ mod tests {
 
     #[cfg(feature = "app")]
     #[test]
-    fn shared_surface_clock_keeps_thirty_samples_and_a_twelve_second_sweep() {
+    fn nav_light_clock_keeps_thirty_samples_and_a_twelve_second_sweep() {
         let mut samples = (0..120)
-            .map(|tick| surface_phase(tick * 1000 / 120))
+            .map(|tick| nav_light_sample(tick * 1000 / 120))
             .collect::<Vec<_>>();
         samples.dedup();
         assert_eq!(samples.len(), 30);
-        assert_eq!(surface_phase(12_000), 12. * WAVE_SPEED);
+        assert_eq!(nav_light_sample(12_000), 12_000.0);
     }
 
     #[cfg(feature = "app")]
@@ -289,13 +316,11 @@ mod tests {
     #[test]
     fn cta_opacity_is_absolute_and_does_not_change_the_source_tab_fill() {
         for dark_face in [false, true] {
-            for gpu in [false, true] {
-                let source = SiteTheme::action_surface(dark_face, gpu);
-                let original = source.opacity.get();
-                let cta = SiteTheme::cta_fill(source.clone());
-                assert!((cta.opacity.get().to_float_0_1() - 1.0).abs() < 1e-6);
-                assert_eq!(source.opacity.get(), original);
-            }
+            let source = SiteTheme::action_face(dark_face);
+            let original = source.opacity.get();
+            let cta = SiteTheme::cta_fill(source.clone());
+            assert!((cta.opacity.get().to_float_0_1() - 1.0).abs() < 1e-6);
+            assert_eq!(source.opacity.get(), original);
         }
     }
 
@@ -352,7 +377,7 @@ pub(crate) struct ReducedMotion(pub LocalProperty<bool>);
 #[cfg(feature = "app")]
 impl Store for ReducedMotion {}
 
-// Animating a button can force a full tile copy. Freeze decorative motion
+// Animating a light can force a full tile copy. Freeze decorative motion
 // across overlapping scroll samples and resume without jumping ahead.
 #[cfg(feature = "app")]
 pub(crate) const SCROLL_SETTLE_MS: u64 = 150;
@@ -430,23 +455,23 @@ pub(crate) fn idle_paused(ctx: &NodeContext) -> bool {
 }
 
 #[cfg(feature = "app")]
-const WAVE_SPEED: f64 = 1.25;
+struct NavLightClock(LocalProperty<f64>);
+#[cfg(feature = "app")]
+impl Store for NavLightClock {}
 
 #[cfg(feature = "app")]
-fn surface_phase(elapsed_ms: u64) -> f64 {
-    (elapsed_ms * 30 / 1000) as f64 * (WAVE_SPEED / 30.)
+fn nav_light_sample(elapsed_ms: u64) -> f64 {
+    (elapsed_ms * 30 / 1000) as f64 * (1000. / 30.)
 }
 
-// The light and the button paint into one navigation tile. Read the same
-// sample so neither invalidates the tile between the other's frames.
+// Quantize the logo sweep so it invalidates the navigation tile at most 30 times per second.
 #[cfg(feature = "app")]
-pub(crate) fn surface_millis(ctx: &NodeContext) -> f64 {
-    ctx.with_store(|phase: &mut ButtonSurfacePhase| phase.0.get() * (1000. / WAVE_SPEED))
+pub(crate) fn nav_light_millis(ctx: &NodeContext) -> f64 {
+    ctx.with_store(|clock: &mut NavLightClock| clock.0.get())
         .unwrap_or_else(|_| idle_millis(ctx))
 }
 
-/// Share the OS motion preference and a 30 Hz phase across visible pool-floor buttons. An OS preference change
-/// disconnects the runtime clock so a frozen face can reuse its retained output.
+/// Share the OS motion preference and freeze the navigation light when motion is reduced.
 #[cfg(feature = "app")]
 pub(crate) fn connect_motion(ctx: &NodeContext, scroll_y: &Property<f64>) {
     let phase = LocalProperty::new(0.);
@@ -474,15 +499,15 @@ pub(crate) fn connect_motion(ctx: &NodeContext, scroll_y: &Property<f64>) {
                 phase.replace_with(LocalProperty::computed(
                     move || {
                         let elapsed = clock.elapsed(millis.get());
-                        held + surface_phase(elapsed.saturating_sub(start))
+                        held + nav_light_sample(elapsed.saturating_sub(start))
                     },
                     &deps,
                 ));
             }
         }
     };
-    ctx.provide_store(ButtonSurfacePhase(phase))
-        .expect("website owns its button clock");
+    ctx.provide_store(NavLightClock(phase))
+        .expect("website owns its navigation light clock");
     #[cfg(target_arch = "wasm32")]
     if let Some(query) = web_sys::window()
         .and_then(|window| window.match_media("(prefers-reduced-motion: reduce)").ok())

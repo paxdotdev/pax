@@ -54,7 +54,7 @@ Compass/z-axis rotation, in degrees.
 ---
 
 ### `NativeLiquidGlassScope`
-Runtime-inherited Apple liquid-glass effect scope.
+Inherited glass style for native Apple surfaces and GPU-backed Groups.
 
 #### Properties
 ##### `group_id`
@@ -75,12 +75,12 @@ Whether supported Apple surfaces should use the interactive glass effect.
 ##### `tint`
 Type: `Option`<[`Color`](../../api/pax-runtime-api/color.md#color)>
 
-Optional tint for supported Apple surfaces.
+Optional tint for the material.
 
 ##### `variant`
-Type: `String`
+Type: [`LiquidGlassVariant`](../../api/pax-runtime-api/platform.md#liquidglassvariant)
 
-Apple glass style name, currently "regular" or "clear".
+Material inherited from the nearest LiquidGlass scope.
 
 #### Implementations
 ##### `to_message`
@@ -217,6 +217,18 @@ Build viewport facts from width and height in logical pixels.
 Phantom coordinate space representing the outer window.
 
 ## Enums
+### `LiquidGlassVariant`
+Material used by a LiquidGlass surface.
+
+#### Variants
+##### `Regular`
+Frosted glass for content that needs more separation from the backdrop.
+
+##### `Clear`
+More transparent glass that preserves background detail.
+
+---
+
 ### `OS`
 Describes known operating systems / targets.
 

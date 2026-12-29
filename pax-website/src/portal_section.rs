@@ -109,8 +109,10 @@ impl PortalSection {
         self.underline.set(letters::underline());
     }
 
-    pub fn visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
-        self.visible = event.current.is_in_viewport();
+    pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        // Leave the last pose under the nav without running the whole light show.
+        self.visible =
+            crate::reading_area::ReadingArea::from_context(ctx).intersects(event.current);
     }
 
     // The glass extends beyond the text that controls the animation clock.
@@ -376,6 +378,20 @@ impl PortalSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visible_wall_can_hold_the_last_pose_above_the_aquarium() {
+        use crate::scroll_story::{proximity_at, with_scroll_context};
+        with_scroll_context(|ctx, _| {
+            let mut portal = PortalSection::default();
+            portal.wall_visibility(ctx, proximity_at(-512., 600.));
+            portal.visibility(ctx, proximity_at(-450., 476.));
+            assert!(portal.wall_visible.get());
+            assert!(!portal.visible);
+            portal.visibility(ctx, proximity_at(-250., 476.));
+            assert!(portal.visible);
+        });
+    }
 
     #[test]
     fn entrance_builds_the_portal_once_before_looping_the_accents() {

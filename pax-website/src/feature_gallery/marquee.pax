@@ -10,6 +10,17 @@
                     slot(cell.slot_index)
                 </Group>
             }
+            // The outer Frame clips proximity notifications at the rail edge.
+            // Keep adjacent backings in this same native scrolling pane.
+            if @gpu {
+                <LiquidGlass width=100% height=100% variant=LiquidGlassVariant::Clear
+                    tint={self.light_mode ? Some(rgba(252,249,242,158)) : Some(rgba(14,15,18,172))}>
+                    for pane in self._glass_cells key pane.slot_index {
+                        <Group x={(pane.x_px)px} y=18px width={(self.card_width_px)px} height={(self._card_height_px - 36)px}
+                            corner_radius=15 _raycastable=false/>
+                    }
+                </LiquidGlass>
+            }
             // Gutters need a hit inside the scroller, behind its links. Keep
             // this plane local to the mounted window, not the entire loop.
             <Rectangle x={((self._window_base_virtual_index - 1) * self._last_stride_px)px}

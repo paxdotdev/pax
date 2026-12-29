@@ -1,27 +1,43 @@
 <Group width=100% height=100%>
-    <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
-    <Stacker id=runtime_content autosize=true gutter={self.compact ? (self.stage_height + 42)px : 24px} @mount=self.measure_copy
-        @viewport_proximity_change=self.copy_visibility
-        x={self.compact ? 24px : 6%} anchor_x=0% width={self.compact ? 100% - 48px : 33%}
-        y={self.compact ? 80px : 50%}>
-        ///@reader.h2
-        <Text @mount=self.measure_heading opacity={1.0 - self.lift_heading} transform={HeroSection::lift(self.lift_heading, 14.0)}
-            class={self.compact || @viewport.width >= 1080 ? "editorial_title" : "narrow_title"} width=100%>One codebase, many devices</Text>
-        <Stacker width=100% autosize=true gutter=0px>
-            <Text opacity={1.0 - self.lift_platforms} transform={HeroSection::lift(self.lift_platforms, 12.0)}
-                class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100% markdown=true>{r#"Pax compiles into machine code, as native apps for:
+    <ImportSettings><SiteTheme light_mode={@gpu ? false : self.light_mode} on_glass={@gpu}/></ImportSettings>
+    <Group width=100% autosize=true autosize_x=false autosize_y=true y={self.compact ? 80px : 50%}>
+        <Stacker id=runtime_content autosize=true gutter={self.compact ? (self.stage_height + 42)px : 24px}
+            x={self.compact ? 24px : 6%} anchor_x=0% width={self.compact ? 100% - 48px : 33%}
+            padding_y={self.compact ? 20px : 28px} @mount=self.measure_copy>
+            ///@reader.h2
+            <Text @mount=self.measure_heading
+                class={self.compact || @viewport.width >= 1080 ? "editorial_title" : "narrow_title"} width=100%>One codebase, many devices</Text>
+            <Stacker width=100% autosize=true gutter=0px>
+                <Text class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100% markdown=true>{r#"Pax compiles into machine code, as native apps for:
 - <strong style="font-weight:700">Desktop:</strong> macOS <sup style="font-size:59%;font-weight:600">BETA</sup> · Windows <sup style="font-size:59%;font-weight:600">ALPHA</sup> · Linux <sup style="font-size:59%;font-weight:600">ALPHA</sup>
 - <strong style="font-weight:700">Mobile:</strong> iOS <sup style="font-size:59%;font-weight:600">BETA</sup> · iPadOS <sup style="font-size:59%;font-weight:600">BETA</sup> · Android <sup style="font-size:59%;font-weight:600">ALPHA</sup>
 - <strong style="font-weight:700">Web:</strong> WASM <sup style="font-size:59%;font-weight:600">BETA</sup>"#}</Text>
-            <Text opacity={1.0 - self.lift_rendering} transform={HeroSection::lift(self.lift_rendering, 12.0)}
-                class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100%>Pax renders on the GPU by default, with fallbacks and customizable presentation logic for CPU rendering targets.</Text>
+                <Text class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100%>Pax renders on the GPU by default, with fallbacks and customizable presentation logic for CPU rendering targets.</Text>
+            </Stacker>
         </Stacker>
-    </Stacker>
-    <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? 100% - 48px : 88%} height=1px/>
-    ///@reader.ignore
-    <DeviceCarousel light_mode=bind:self.light_mode compact={self.compact} gpu={@gpu}
-        x=100% y={self.compact ? (self.stage_top)px : 50%} anchor_y={self.compact ? 0% : 50%}
-        width={self.compact ? 100% : 75%} height={(self.stage_height)px} suspended={self.compact && self.cube_showing}/>
+        // On desktop the card sits over the taper. On phones the rail passes
+        // in front of the card through the gap between the heading and body.
+        ///@reader.ignore
+        if !self.compact {
+            // A stationary pane lets Web composite the glass over the native fade.
+            <Scroller x=4% anchor_x=0% width=37% height=100% scroll_width=100% scroll_height=100%
+                layout_role=LayoutRole::Breakout _raycastable=false>
+                <CharcoalPanel light_mode={self.light_mode} width=100% height=100% _raycastable=false/>
+            </Scroller>
+        }
+        ///@reader.ignore
+        <DeviceCarousel light_mode=bind:self.light_mode compact={self.compact} gpu={@gpu}
+            x=100% y={self.compact ? (self.stage_top)px : 50%} anchor_y={self.compact ? 0% : 50%}
+            width={self.compact ? 100% : 75%} height={(self.stage_height)px}
+            layout_role=LayoutRole::Breakout suspended={self.compact && self.cube_showing}/>
+        ///@reader.ignore
+        if self.compact {
+            <CharcoalPanel light_mode={self.light_mode} x=8px width={100% - 16px} height=100%
+                layout_role=LayoutRole::Breakout _raycastable=false/>
+        }
+    </Group>
+    <Rectangle x=50% y={100% - 1px} width={self.compact ? 100% - 48px : 88%} height=1px
+        fill={paint: {SiteTheme::rule(self.light_mode)}, material: {Material::unlit()}}/>
 </Group>
 
 @settings {
@@ -30,21 +46,9 @@
         style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
             font_size: {(@viewport.width * 0.044)px}
-            fill: {SiteTheme::paper(self.light_mode)}
+            fill: {SiteTheme::paper(@gpu ? false : self.light_mode)}
             align_vertical: TextAlignVertical::Top
             align_horizontal: TextAlignHorizontal::Left
         }
-    }
-}
-
-// The first half enters from below; the second leaves through the top.
-@timeline copy_fade {
-    duration: 1000,
-    playhead: {self.copy_playhead},
-    loop: false,
-    self {
-        lift_heading: { 0%: 1, Hold, 3%: 1, Linear, 17%: 0, Hold, 54%: 0, Linear, 68%: 1, 100%: 1, }
-        lift_platforms: { 0%: 1, Hold, 16%: 1, Linear, 34%: 0, Hold, 66%: 0, Linear, 84%: 1, 100%: 1, }
-        lift_rendering: { 0%: 1, Hold, 32%: 1, Linear, 46%: 0, Hold, 83%: 0, Linear, 97%: 1, 100%: 1, }
     }
 }

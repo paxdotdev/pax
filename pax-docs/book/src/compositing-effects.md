@@ -470,7 +470,7 @@ ellipse updates that relationship; wrapping the composition in a Mask
 adds another visible boundary.
 
 Large or frequently changing native masks can be expensive. On Apple targets,
-native and rendered content update together. Safari and iOS WebKit apply
+native and rendered content update together. Safari and embedded WebKit views on macOS and iOS apply
 simple opaque rectangular coverage immediately. For native text and controls,
 Pax can also combine translucent rectangles that each cover the whole element
 into one uniform mask. Their clips must cover the element too, and the mask
@@ -479,8 +479,8 @@ WebKit's pool of named CSS canvases. Where available, these canvases let Pax
 paint a cropped mask in the same update as its moving shape, including over
 nested scrollers.
 
-When a transform shrinks a `NativeImage` or `NativeVideo`, Safari and iOS
-WebKit can draw its mask at a lower resolution to match its size on screen.
+When a transform shrinks a `NativeImage` or `NativeVideo`, WebKit on macOS and iOS
+can draw its mask at a lower resolution to match its size on screen.
 Pax uses the direction with the greatest stretch so rotation or shear keeps
 enough detail along both axes. A perspective transform keeps the full mask
 density.
@@ -586,40 +586,137 @@ cancelled touches, and multi-finger sequences do not become backdrop clicks.
 
 ## Platform-specific effects
 
-### Apple Liquid Glass
+<a id="apple-liquid-glass"></a>
+### Liquid Glass
 
-LiquidGlass provides an inherited effect scope for supported Apple native
-surfaces. A Group inside it can supply a rounded glass surface, while
-supported controls receive the native treatment:
+Wrap a `Group` in `LiquidGlass` to give it a rounded backing. The Group
+sets the size and corner radius. Place the artwork below it in the template
+so Pax paints the artwork first.
 
 ```pax
-<LiquidGlass x=24px y=24px width=280px height=160px
-    spacing=12px variant="regular">
-    <Group width=100% height=100% corner_radius=20>
-        <Text x=20px y=20px width=240px height=32px
-            style={font: "Arial", font_size: 18px, fill: rgb(36, 54, 47)}>Field notes</Text>
-        <Button x=20px y=76px width=240px height=44px>Continue</Button>
-    </Group>
-</LiquidGlass>
+<Group width=320px height=200px>
+    <LiquidGlass x=50% y=50% width=240px height=120px variant=LiquidGlassVariant::Clear>
+        <Group width=100% height=100% corner_radius=28/>
+    </LiquidGlass>
+    <Ellipse x=8% y=25% width=112px height=112px fill=rgb(45, 122, 136) />
+    <Rectangle width=100% height=100% fill=rgb(27, 39, 77) />
+</Group>
 ```
 
-`variant` supports `"regular"` and `"clear"`. `tint` supplies an optional
-color; `spacing` controls grouping distance. `interactive=true` requests
-the interactive treatment where supported. A nested
-`<LiquidGlass enabled=false>` opts its descendants out of the inherited scope.
+The default, `LiquidGlassVariant::Regular`, gives a frosted surface.
+Use `variant=LiquidGlassVariant::Clear` to keep more detail visible through
+the lens. Use `tint` to add color or improve contrast behind labels.
+The nearest scope wins.
+Wrap a nested layout Group in `<LiquidGlass enabled=false>` to avoid
+adding another glass surface.
 
-The Apple implementation uses native glass on macOS 26 and iOS/iPadOS 26
-or later, with native visual-effect fallbacks on earlier supported OS
-versions. The details differ by platform; for example, the current UIKit
-implementation applies the interactive flag, while the macOS implementation
-does not provide the same response. Web retains ordinary controls without
-the Apple glass treatment. Give that fallback an intentional, readable
-composition rather than depending on glass for contrast.
+When migrating older templates, replace `variant="regular"` with
+`variant=LiquidGlassVariant::Regular` or omit it. Replace `variant="clear"`
+with `variant=LiquidGlassVariant::Clear`. Rust bindings use
+`Property<LiquidGlassVariant>` in place of `Property<String>`.
 
-Use `examples/liquid-glass` to explore the native effect and nested
-opt-outs on Apple targets. A successful web run checks the fallback, not
-the Apple appearance. The [LiquidGlass API](api/pax-std/core/liquid_glass.md)
-lists the scope's properties.
+The Pax GPU shader and Chromium's Web compositor approximate the active
+macOS material. The center stays nearly flat. Near the rim, the glass
+bends the backdrop far enough to show a narrow reversed image. At the top
+it flips vertically. The reflection starts turning just before each rounded
+corner. Both treatments thin the tint at the rim so the highlight picks up
+color from the artwork behind it.
+
+The reflection narrows on small controls. Set `corner_radius` to half the
+shorter dimension for a capsule. To see the effect clearly, place the
+control over a stripe or a contrasting patch of color.
+
+* **Native Apple hosts** use native glass on macOS 26 and iOS/iPadOS 26
+  or later, with native visual effects on earlier supported systems.
+  Supported controls inherit the material. `spacing` controls native grouping
+  and `interactive=true` requests UIKit's interactive treatment. On macOS,
+  native glass can blur overlapping labels or controls in the same Scroller.
+  Place captions outside the glass bounds when comparing materials.
+* **Web overlays and Scrollers** can use the browser compositor to filter
+  other canvases and native Web elements. This requires the GPU renderer and
+  the [`shaders` feature](shaders-gpu-effects.md).
+  See [Glass above scrolling content](#glass-above-scrolling-content).
+* **Other GPU surfaces** with `shaders` sample earlier GPU artwork on
+  the same canvas. Regular glass uses a smoky tint and clear glass lets
+  more light through. The shader ignores the system color scheme, `spacing`
+  and `interactive`. Each surface filters independently. Native text and
+  controls stay sharp.
+* **Other renderers** keep the ordinary Group and its content. Provide enough
+  contrast for labels even without a glass backing.
+
+Run `pax-cli run --path examples/liquid-glass --target web` and drag the
+sun behind both panes. The example wraps the artwork and panes in a `Frame`
+to demonstrate the same-canvas shader. Toggle the glass to see the artwork.
+
+For a closer comparison, open **Test chart** in a window at least 680 px
+wide. Clear and Regular use identical artwork and no added tint. Compare the fine
+bars for blur, the diagonal stripe for refraction, and the letters for detail
+at the rim. On Web with the GPU renderer, **Use compositor** places the
+lenses directly in the Scroller. **Use GPU shader** puts the Frame back.
+Run the same example with `--target macos` to compare the native material.
+Keep the Mac window active while comparing. On macOS 26, switching away
+from the window can make even Clear look heavily blurred.
+
+See the [LiquidGlass API](api/pax-std/core/liquid_glass.md) for all properties.
+
+#### Glass above scrolling content
+
+To keep a toolbar fixed on Web, place the glass in an `Overlay` outside the
+page Scroller. Give it a separate foreground. The browser filters what's
+already behind the lens as the page scrolls, including Web text. Put links,
+labels and controls above the lens so they stay sharp.
+
+```pax
+<Overlay>
+    <Text x=50% y=16px width=220px height=48px>Library</Text>
+    <LiquidGlass x=50% y=16px width=220px height=48px variant=LiquidGlassVariant::Clear>
+        <Group width=100% height=100% corner_radius=24/>
+    </LiquidGlass>
+</Overlay>
+<Scroller width=100% height=100% scroll_height=1800px>
+    <Ellipse x=50% y=200px width=160px height=160px fill=rgb(85, 168, 210)/>
+</Scroller>
+```
+
+If the toolbar must stay below a Router loader, keep it inside the route.
+Place two toolbar-sized Scrollers above the page Scroller. Set
+`scroll_width=100% scroll_height=100%` on both so they have no scroll
+range. Put the controls in the first and the glass in the second. This
+keeps the controls out of the backdrop filter as the page moves behind them.
+
+For a card that scrolls with the artwork, put both inside the Scroller.
+Here the title stays sharp while the glass filters the blue circle behind it.
+
+```pax
+<Scroller width=320px height=240px scroll_width=100% scroll_height=720px>
+    <Text x=50% y=96px width=220px height=48px
+        style={font: "Arial", font_size: 18px, fill: WHITE}>Field notes</Text>
+    <LiquidGlass x=50% y=80px width=260px height=80px>
+        <Group width=100% height=100% corner_radius=20/>
+    </LiquidGlass>
+    <Ellipse x=50% y=40px width=160px height=160px fill=rgb(45, 122, 136)/>
+    <Rectangle width=100% height=720px fill=rgb(27, 39, 77)/>
+</Scroller>
+```
+
+For scrolling glass, the nearest Scroller must be the lens's native parent.
+A layout `Group` can sit between them. In a nested Scroller, the lens
+follows the inner pane and clips to its viewport. For either scrolling or
+fixed glass, keep the lens flat and avoid an intervening `Frame`, `Mask`
+or subtree shader.
+
+The browser places the lens on a native layer in normal scene order.
+An opaque canvas shape in front masks the glass beneath it. Translucent
+canvas paint can produce unexpected colors where it overlaps glass.
+See [Coverage has limits](#coverage-has-limits).
+
+Chromium can bend the backdrop through a displacement map. Other browsers
+use blur and saturation where available. Choose a tint with enough contrast
+for the foreground even when only tint is available.
+
+Outside an eligible Overlay or Scroller, even a flat Web lens uses the
+same-canvas WGSL shader. It draws a translucent shell where there are no
+backdrop pixels and cannot sample other canvases or native elements.
 
 ### Lighting and other effects
 

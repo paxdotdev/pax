@@ -1134,16 +1134,17 @@ mod tests {
     };
     use pax_runtime_api::{Color, Numeric, PaxValue, Size};
 
-    #[test]
-    fn frosted_material_survives_manifest_program_ir_and_release_baking() {
-        use pax_runtime_api::{CoercionRules, Material, ToPaxValue};
-        let type_id = TypeId::build_singleton("pax_std::drawing::path::Path", Some("Path"));
+    fn round_trip_literal(
+        type_id: TypeId,
+        property: &str,
+        value: PaxValue,
+    ) -> PaxValue {
         let mut template = ComponentTemplate::new(type_id.clone(), None);
         let mut node = TemplateNodeDefinition::default();
         node.type_id = type_id.clone();
         node.settings = Some(vec![SettingElement::Setting(
-            Token::new_without_location("material".into()),
-            ValueDefinition::LiteralValue(Material::frosted(0.8).to_pax_value()),
+            Token::new_without_location(property.into()),
+            ValueDefinition::LiteralValue(value),
         )]);
         template.add(node);
         let manifest = PaxManifest {
@@ -1181,75 +1182,62 @@ mod tests {
                 .unwrap();
         let template = ir.components[&type_id].template.as_ref().unwrap();
         let node = template.get_node(&template.get_root()[0]).unwrap();
-        let SettingElement::Setting(_, ValueDefinition::LiteralValue(value)) =
+        let SettingElement::Setting(key, ValueDefinition::LiteralValue(value)) =
             &node.settings.as_ref().unwrap()[0]
         else {
-            panic!("lost frosted material")
+            panic!("lost literal setting {property}")
         };
-        assert_eq!(
-            Material::try_coerce(value.clone()).unwrap(),
-            Material::frosted(0.8)
+        assert_eq!(key.token_value, property);
+        value.clone()
+    }
+
+    #[test]
+    fn frosted_material_survives_manifest_program_ir_and_release_baking() {
+        use pax_runtime_api::{CoercionRules, Material, ToPaxValue};
+        let value = round_trip_literal(
+            TypeId::build_singleton("pax_std::drawing::path::Path", Some("Path")),
+            "material",
+            Material::frosted(0.8).to_pax_value(),
         );
+        assert_eq!(Material::try_coerce(value).unwrap(), Material::frosted(0.8));
     }
 
     #[test]
     fn strip_light_shape_survives_manifest_program_ir_and_release_baking() {
         use pax_runtime_api::{CoercionRules, LightShape, ToPaxValue};
-        let type_id = TypeId::build_singleton(
-            "pax_std::drawing::lighting::LightSource",
-            Some("LightSource"),
+        let value = round_trip_literal(
+            TypeId::build_singleton(
+                "pax_std::drawing::lighting::LightSource",
+                Some("LightSource"),
+            ),
+            "shape",
+            LightShape::Strip.to_pax_value(),
         );
-        let mut template = ComponentTemplate::new(type_id.clone(), None);
-        let mut node = TemplateNodeDefinition::default();
-        node.type_id = type_id.clone();
-        node.settings = Some(vec![SettingElement::Setting(
-            Token::new_without_location("shape".into()),
-            ValueDefinition::LiteralValue(LightShape::Strip.to_pax_value()),
-        )]);
-        template.add(node);
-        let manifest = PaxManifest {
-            main_component_type_id: type_id.clone(),
-            engine_import_path: "pax_kit::pax_engine".into(),
-            type_table: TypeTable::default(),
-            assets_dirs: vec![],
-            components: BTreeMap::from([(
-                type_id.clone(),
-                ComponentDefinition {
-                    has_root_initializer: false,
-                    defaults: Vec::new(),
-                    default_source: None,
-                    document: None,
-                    type_id: type_id.clone(),
-                    is_main_component: true,
-                    is_primitive: false,
-                    is_struct_only_component: false,
-                    module_path: "crate".into(),
-                    primitive_instance_import_path: None,
-                    template: Some(template),
-                    settings: None,
-                    timelines: vec![],
-                    route_branch: None,
-                    camera: None,
-                },
-            )]),
-        };
-        let bytes = to_release_vec(&manifest).unwrap();
-        assert_eq!(bytes, to_vec(&manifest).unwrap());
-        let decoded = from_slice(&bytes).unwrap();
-        let ir = crate::program_ir::ProgramIR::from_manifest(&decoded);
-        let ir =
-            crate::program_ir::binary::from_slice(&crate::program_ir::binary::to_vec(&ir).unwrap())
-                .unwrap();
-        let template = ir.components[&type_id].template.as_ref().unwrap();
-        let node = template.get_node(&template.get_root()[0]).unwrap();
-        let SettingElement::Setting(_, ValueDefinition::LiteralValue(value)) =
-            &node.settings.as_ref().unwrap()[0]
-        else {
-            panic!("lost strip shape")
-        };
+        assert_eq!(LightShape::try_coerce(value).unwrap(), LightShape::Strip);
+    }
+
+    #[test]
+    fn liquid_glass_variant_survives_manifest_program_ir_and_release_baking() {
+        use pax_runtime_api::{CoercionRules, LiquidGlassVariant, ToPaxValue};
+        let value = round_trip_literal(
+            TypeId::build_singleton(
+                "pax_std::core::liquid_glass::LiquidGlass",
+                Some("LiquidGlass"),
+            ),
+            "variant",
+            LiquidGlassVariant::Clear.to_pax_value(),
+        );
         assert_eq!(
-            LightShape::try_coerce(value.clone()).unwrap(),
-            LightShape::Strip
+            value,
+            PaxValue::Enum(Box::new((
+                "LiquidGlassVariant".into(),
+                "Clear".into(),
+                vec![]
+            )))
+        );
+        assert_eq!(
+            LiquidGlassVariant::try_coerce(value).unwrap(),
+            LiquidGlassVariant::Clear
         );
     }
 

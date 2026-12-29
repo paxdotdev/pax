@@ -1653,10 +1653,15 @@ impl<'w> WgpuRenderer<'w> {
         // Each retained renderer represents one physical surface tile. Cull retained nodes against
         // that tile-local viewport before batching so newly revealed tiles do not replay the full
         // layer scene.
-        let source_capture_keys = self.render_alpha_sources(&active_alpha_masks);
-        let mut active = source_capture_keys;
         #[cfg(feature = "shaders")]
-        active.extend(self.render_effects());
+        let effects = self.effect_plan();
+        let mut active = self.render_alpha_sources(
+            &active_alpha_masks,
+            #[cfg(feature = "shaders")]
+            &effects,
+        );
+        #[cfg(feature = "shaders")]
+        active.extend(self.render_effects(&effects));
         #[cfg(feature = "3d")]
         self.draw_spatial_scene(&mut active, true);
         #[cfg(not(feature = "3d"))]
@@ -2251,10 +2256,11 @@ impl<'w> WgpuRenderer<'w> {
             return true;
         }
         #[cfg(feature = "shaders")]
-        if self
-            .effect_captures
-            .values()
-            .any(|capture| capture.sampled_children().contains(&id))
+        if self.has_backdrop_consumer(id)
+            || self
+                .effect_captures
+                .values()
+                .any(|capture| capture.sampled_children().contains(&id))
         {
             return true;
         }
@@ -2815,13 +2821,17 @@ impl<'w> WgpuRenderer<'w> {
     fn ensure_vector_resources_for_immediate_scene(&mut self) {
         // Vector-scene batching has the same per-tile duplication pressure as the immediate path,
         // so apply the same viewport cull before appending geometry.
-        let viewport_bounds = self.viewport_bounds();
         let node_ids: Vec<u32> = self
             .sorted_nodes
             .iter()
             .map(|(_, node_id)| *node_id)
             .collect();
-        for node_id in node_ids {
+        self.ensure_vector_resources_for_nodes(&node_ids);
+    }
+
+    fn ensure_vector_resources_for_nodes(&mut self, node_ids: &[u32]) {
+        let viewport_bounds = self.viewport_bounds();
+        for &node_id in node_ids {
             let Some(retained_node) = self.scene.remove(&node_id) else {
                 continue;
             };

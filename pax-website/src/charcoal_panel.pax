@@ -1,0 +1,10 @@
+// A native material cannot be captured by the folding sheet.
+if @gpu && !(self.printed && @native && (@ios || @macos)) {
+    <LiquidGlass width=100% height=100%
+        variant=LiquidGlassVariant::Clear tint={SiteTheme::charcoal_glass(self.printed || !@web)}>
+        <Group width=100% height=100% corner_radius=15 _raycastable=false/>
+    </LiquidGlass>
+} else {
+    <Rectangle width=100% height=100% corner_radius=15 _raycastable=false
+        fill={paint: {@gpu ? rgb(37,37,37) : SiteTheme::surface(self.light_mode)}, material: {Material::unlit()}}/>
+}

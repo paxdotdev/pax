@@ -28,6 +28,8 @@ impl NavLink {
 #[has_helpers]
 #[file("site_header.pax")]
 pub struct SiteHeader {
+    /// The full site supplies a lens behind the foreground scroller.
+    pub glass_backing: Property<bool>,
     pub light_mode: Property<bool>,
     /// Standalone blog headers own the preference; routed site headers inherit it.
     pub owns_theme: Property<bool>,

@@ -13,7 +13,7 @@ example target.
 | [Ink & Light](ink-and-light) | A responsive postcard with local assets and Rust interaction |
 | [Increment Cube](increment-cube) | A floating brushed-steel counter that winds up with each click |
 | [Pax Logo](pax-logo) | The default CLI starter: radiant logo choreography, disable toggle, slider, and replay |
-| [Liquid Glass](liquid-glass) | Apple native materials and the fallback on other targets |
+| [Liquid Glass](liquid-glass) | Compare Regular and Clear over a sunset or test chart with Apple native glass, the GPU shader and the Web compositor |
 | [Materials](materials) | Lighting and material composition |
 | [Viewport Proximity](viewport-proximity) | Viewport events, data loading, and motion |
 

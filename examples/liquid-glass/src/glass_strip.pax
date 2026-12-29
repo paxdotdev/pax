@@ -1,0 +1,59 @@
+// Keep all marks as canvas artwork so the same-canvas shader can sample them.
+<LiquidGlass width=100% height=100% enabled={self.glass} variant={self.variant}>
+    <Group x=18px y=24px width=208px height=96px corner_radius=48.0/>
+    <Group x=278px y=24px width=208px height=96px corner_radius=24.0/>
+    <Group x=538px y=24px width=208px height=96px corner_radius=36.0/>
+</LiquidGlass>
+
+// Fine rules, flat fields and a hard step separate blur from brightness.
+<Group width=244px height=144px>
+    for i in 0..6 {
+        <Rectangle x={(33 + i * 8)px} width=4px height=100% fill=WHITE/>
+        <Rectangle x={(167 + i * 8)px} width=4px height=100% fill=BLACK/>
+    }
+    <Rectangle width=122px height=100% fill=rgb(12, 12, 12)/>
+    <Rectangle x=122px width=122px height=100% fill=rgb(246, 246, 246)/>
+</Group>
+
+// The circle and the slanted edge cross both the flat rim and the corners.
+<Group x=260px width=244px height=144px>
+    <Path width=100% height=100% fill=rgb(10, 34, 72) elements=[
+        PathElement::Point(112px, 144px), PathElement::Line,
+        PathElement::Point(202px, 0px), PathElement::Line,
+        PathElement::Point(224px, 0px), PathElement::Line,
+        PathElement::Point(134px, 144px), PathElement::Close
+    ]/>
+    <Ellipse x=42px y=4px width=136px height=136px fill=rgb(255, 89, 34)/>
+    <Rectangle width=100% height=100% fill=rgb(20, 202, 197)/>
+</Group>
+
+// Block lettering gives the lens asymmetric features to reverse at the edges.
+<Group x=520px width=244px height=144px>
+    <Rectangle x=34px y=40px width=16px height=22px fill=rgb(32, 34, 60)/>
+    <Path width=100% height=100% fill=rgb(255, 245, 218) elements=[
+        PathElement::Point(14px, 124px), PathElement::Line,
+        PathElement::Point(14px, 20px), PathElement::Line,
+        PathElement::Point(70px, 20px), PathElement::Line,
+        PathElement::Point(70px, 82px), PathElement::Line,
+        PathElement::Point(34px, 82px), PathElement::Line,
+        PathElement::Point(34px, 124px), PathElement::Close
+    ]/>
+    <Path width=100% height=100% fill=rgb(32, 34, 60) elements=[
+        PathElement::Point(104px, 78px), PathElement::Line,
+        PathElement::Point(112px, 46px), PathElement::Line,
+        PathElement::Point(120px, 78px), PathElement::Close
+    ]/>
+    <Path width=100% height=100% fill=rgb(255, 245, 218) elements=[
+        PathElement::Point(72px, 124px), PathElement::Line,
+        PathElement::Point(98px, 20px), PathElement::Line,
+        PathElement::Point(126px, 20px), PathElement::Line,
+        PathElement::Point(152px, 124px), PathElement::Line,
+        PathElement::Point(130px, 124px), PathElement::Line,
+        PathElement::Point(124px, 98px), PathElement::Line,
+        PathElement::Point(100px, 98px), PathElement::Line,
+        PathElement::Point(94px, 124px), PathElement::Close
+    ]/>
+    <Rectangle x=193px y=72px anchor=50% width=21px height=114px rotate=30deg fill=rgb(255, 245, 218)/>
+    <Rectangle x=193px y=72px anchor=50% width=21px height=114px rotate=-30deg fill=rgb(255, 245, 218)/>
+    <Rectangle width=100% height=100% fill=rgb(32, 34, 60)/>
+</Group>

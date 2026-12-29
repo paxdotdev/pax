@@ -739,10 +739,14 @@ where the viewport is clipped or an opaque overlay masks it. A translucent
 overlay can still let a press through. Use an `EventBlocker` to intercept
 input across the whole panel.
 
-Scroller-owned rendering surfaces also matter for overlays. A translucent
-root Rectangle is not a universal dimmer over every native scroll region.
-[Compositing](compositing-effects.md#scroller-islands-and-modal-underlays)
-owns the cross-surface explanation and modal-underlay pattern.
+For glass that moves with the page on the Web GPU renderer, make the
+Scroller the glass surface's native parent. In a nested Scroller, the
+inner pane hosts the glass. For a fixed glass toolbar, use a viewport
+Overlay. See [Glass above scrolling content](compositing-effects.md#glass-above-scrolling-content)
+for both layouts.
+
+To dim the page behind a modal across native scroll regions, use an
+[EventBlocker with a translucent background](compositing-effects.md#scroller-islands-and-modal-underlays).
 
 ## Large collections and practical checks
 

@@ -26,7 +26,7 @@
                 <Rectangle class="badge_surface" x=0px y=0px width=100% height=100% />
             </Group>
 
-            <LiquidGlass class="card" id=card_resolve enabled={@macos || @ios} spacing=18px interactive=true variant="clear" tint=rgba(232, 240, 246, 96)>
+            <LiquidGlass class="card" id=card_resolve enabled={@macos || @ios} spacing=18px interactive=true variant=LiquidGlassVariant::Clear tint=rgba(232, 240, 246, 96)>
                 <Group width=100% height=100% corner_radius=28.0>
                     <LiquidGlass enabled=false>
                         <Group width=100% height=100%>
@@ -52,7 +52,7 @@
                 </Group>
             </LiquidGlass>
 
-            <LiquidGlass class="card" id=card_route enabled={@macos || @ios} spacing=18px interactive=true variant="clear" tint=rgba(232, 240, 246, 96)>
+            <LiquidGlass class="card" id=card_route enabled={@macos || @ios} spacing=18px interactive=true variant=LiquidGlassVariant::Clear tint=rgba(232, 240, 246, 96)>
                 <Group width=100% height=100% corner_radius=28.0>
                     <LiquidGlass enabled=false>
                         <Group width=100% height=100%>
@@ -78,7 +78,7 @@
                 </Group>
             </LiquidGlass>
 
-            <LiquidGlass class="card" id=card_triage enabled={@macos || @ios} spacing=18px interactive=true variant="clear" tint=rgba(232, 240, 246, 96)>
+            <LiquidGlass class="card" id=card_triage enabled={@macos || @ios} spacing=18px interactive=true variant=LiquidGlassVariant::Clear tint=rgba(232, 240, 246, 96)>
                 <Group width=100% height=100% corner_radius=28.0>
                     <LiquidGlass enabled=false>
                         <Group width=100% height=100%>

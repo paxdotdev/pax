@@ -147,46 +147,25 @@ pub(crate) fn follow_scroll(
     limited.smooth_while(Duration::ms(SCROLL_EASE_MS), &enabled)
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Exit {
-    Hero,
-    Copy,
-}
-
-// The hero departs from 0. Section copy departs from the reading pose at
-// 500 in either direction. Only the hero animates its return to that pose.
 pub(crate) fn follow_exit(
     clock: LocalProperty<u64>,
     target: LocalProperty<f64>,
     reduced: LocalProperty<bool>,
-    section: Exit,
 ) -> LocalProperty<f64> {
     const DIRECT: f64 = 20.;
-    let reading = match section {
-        Exit::Hero => 0.,
-        Exit::Copy => 500.,
-    };
     let deps = [target.untyped(), reduced.untyped()];
     let motion = reduced.clone();
     let requested = LocalProperty::computed_with_cutoff(
-        move || if motion.get() { reading } else { target.get() },
+        move || if motion.get() { 0. } else { target.get() },
         &deps,
         f64::eq,
     );
     let source = requested.clone();
-    let last = Cell::new(None);
+    // A small outward correction during a large return is still a return
+    // from the visible pose. Decide that after blending.
     let deps = [requested.untyped(), reduced.untyped()];
     let enabled = LocalProperty::computed_with_cutoff(
-        move || {
-            let to = source.get() - reading;
-            if section == Exit::Hero {
-                // A small outward correction during a large return is still
-                // a return from the visible pose. Decide that after blending.
-                return !reduced.get() && to < 500.;
-            }
-            let from = last.replace(Some(to)).unwrap_or(to);
-            !reduced.get() && to.abs() < 500. && from * to >= 0. && to.abs() - from.abs() > DIRECT
-        },
+        move || !reduced.get() && source.get() < 500.,
         &deps,
         bool::eq,
     );
@@ -200,7 +179,7 @@ pub(crate) fn follow_exit(
             return (goal, None);
         };
         let blended = eased.get();
-        if section == Exit::Hero && goal < previous {
+        if goal < previous {
             departure.set(None);
             // On a reversal the blend can still point outwards. Turn back
             // from the visible pose and never travel beyond the new goal.
@@ -214,19 +193,14 @@ pub(crate) fn follow_exit(
         // Give the first 20 units of a departure to the wheel immediately.
         // Keep that fraction fixed for this step. Adding 20 to every sample
         // instead would cut the ease short, especially on a small detent.
-        let to = goal - reading;
-        let from = previous - reading;
-        if to.abs() > from.abs() && from * to >= 0. {
+        if goal > previous {
             let direct = match departure.get() {
                 Some((end, share)) if end == goal => share,
-                _ => (DIRECT / (goal - previous).abs()).min(1.),
+                _ => (DIRECT / (goal - previous)).min(1.),
             };
             departure.set(Some((goal, direct)));
             let candidate = blended + (goal - blended) * direct;
-            return (
-                candidate.clamp(previous.min(goal), previous.max(goal)),
-                None,
-            );
+            return (candidate.clamp(previous, goal), None);
         }
         departure.set(None);
         (goal, None)

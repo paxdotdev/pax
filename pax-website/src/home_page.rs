@@ -191,7 +191,12 @@ impl HomePage {
         ));
         self.runtime_sources.set(sources!(
             "",
-            ["device_carousel", "showcase_device", "runtime_section"],
+            [
+                "device_carousel",
+                "showcase_device",
+                "runtime_section",
+                "charcoal_panel"
+            ],
         ));
         let mut gallery = sources!("", ["feature_gallery"]);
         gallery.extend(sources!(
@@ -217,17 +222,19 @@ impl HomePage {
         );
         steerable.extend(sources!("../../pax-std/src/shaders/", "scales.wgsl"));
         self.steerable_sources.set(steerable);
-        let mut letter = sources!(
-            "",
-            ["open_source_section", "letter_card", "heart_seal"],
-            "paper_faces.pax",
-        );
+        let mut letter = sources!("", ["open_source_section", "letter_card", "heart_seal"],);
         letter.extend(sources!(
             "open_source_section/",
             "paper_faces.rs",
             "paper.rs",
             "fish.rs",
             "feeding.rs",
+            "aquarium.rs",
+            "shafts.wgsl",
+            "floor.wgsl",
+            "wall.wgsl",
+            "reef.wgsl",
+            "crab.wgsl",
         ));
         let resources = sources!(
             "",

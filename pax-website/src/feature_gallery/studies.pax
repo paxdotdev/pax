@@ -87,7 +87,7 @@ if self.kind == "caps" {
             <MoonFinder width=100% height=100% light_mode={self.light_mode}
                 plate={self.reduced_motion ? 1 : self.slide} turn={self.reduced_motion ? 1 : self.progress}/>
         } else if self.kind == "tickets" {
-            <TicketPunch width=100% height=100% light_mode={self.light_mode} position={self.reduced_motion ? 1 : self.progress}
+            <TicketPunch width=100% height=100% light_mode={self.light_mode} stop_index={self.reduced_motion ? 1 : self.progress}
                 press={self.reduced_motion ? 0 : self.crossing} selected={self.reduced_motion ? 1 : self.slide}
                 count={self.reduced_motion ? 3 : self.quantity} branch={!self.reduced_motion && self.alternate}/>
         } else if self.kind == "bell" {

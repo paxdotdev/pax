@@ -500,6 +500,18 @@ pub trait InstanceNode {
     fn shader_effect(&self, _node: &ExpandedNode) -> Option<pax_runtime_api::ShaderEffect> {
         None
     }
+    /// Offer a rounded backdrop to the Web compositor with the `shaders` feature.
+    /// A flat surface can belong to a viewport Overlay or a Scroller, with no
+    /// intervening Frame, Mask or subtree filter.
+    /// Use a layout-only primitive (`Layer::DontCare`) or pair it with a
+    /// `Layer::Canvas` leaf's backdrop shader. The default mount hook binds
+    /// typed properties and local size. Keep the recipe independent of position.
+    /// Return `None` to retain normal rendering. No scene pixels cross the API.
+    #[cfg(feature = "shaders")]
+    fn compositor_effect(&self, _node: &ExpandedNode) -> Option<pax_runtime_api::CompositorEffect> {
+        None
+    }
+
     /// Whether ordinary render hooks are valid inside a detached vector alpha source.
     /// Native surfaces and cross-surface containers require separate capture support.
     fn supports_alpha_source_render(&self) -> bool {
@@ -730,6 +742,12 @@ pub trait InstanceNode {
             if let Some(passes) = context.startup.borrow_mut().loader_passes.as_mut() {
                 passes.register(_effect.program.passes);
             }
+        } else if self.base().flags().layer == Layer::DontCare
+            && !self.base().flags().is_component
+            && context.gpu_target().is_some_and(|target| target.web)
+            && !expanded_node.is_render_source()
+        {
+            crate::shader_effect::bind_compositor_effect(expanded_node, context);
         }
     }
 
@@ -826,8 +844,8 @@ pub trait InstanceNode {
     }
 
     /// True when an otherwise layout-only primitive currently materializes a native surface.
-    fn materializes_native_surface(&self, _expanded_node: &ExpandedNode) -> bool {
-        false
+    fn materializes_native_surface(&self, expanded_node: &ExpandedNode) -> bool {
+        expanded_node.has_compositor_backing()
     }
 
     /// True when a materialized native surface should be projected before descendants.
@@ -836,8 +854,8 @@ pub trait InstanceNode {
     /// tree order. Native backing surfaces, such as liquid-glass Groups, need the opposite:
     /// the chassis should create/project the native surface before descendant content while
     /// still including the surface in native occlusion and vector-mask computation.
-    fn materializes_native_surface_before_children(&self, _expanded_node: &ExpandedNode) -> bool {
-        false
+    fn materializes_native_surface_before_children(&self, expanded_node: &ExpandedNode) -> bool {
+        expanded_node.has_compositor_backing()
     }
 
     /// Returns the current browser-owned scroll offset in local scroller coordinates.

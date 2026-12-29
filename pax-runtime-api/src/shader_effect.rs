@@ -1,9 +1,45 @@
-//! Renderer-owned subtree filters for userland primitives.
+//! Renderer-owned subtree and backdrop filters for userland primitives.
 //!
 //! Programs are Rust resources, not template values. Expose ordinary `Property<T>` inputs on
 //! a primitive and resolve them into an instance through `InstanceNode::shader_effect`.
 //! Available with the opt-in `shaders` Cargo feature, normally enabled on
 //! `pax-kit` or `pax-engine` to include the corresponding renderer support.
+
+/// A rounded backdrop the platform compositor can sample across render surfaces.
+/// With `shaders`, a primitive in an Overlay or Scroller can return this from
+/// `InstanceNode::compositor_effect`. Web supports blur, saturation, tint and edge lighting.
+/// A host without displacement support keeps the other operations.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompositorEffect {
+    /// Corner radius in local logical pixels.
+    pub corner_radius: f64,
+    /// Blur radius in logical pixels. Zero leaves the backdrop sharp.
+    pub blur: f32,
+    /// Saturation multiplier. One preserves the original saturation.
+    pub saturation: f32,
+    /// Straight RGBA channels in 0–1, blended over the filtered backdrop.
+    pub tint: [f32; 4],
+    /// Strength of a narrow reflection at the edge of the filtered surface,
+    /// from 0 to 1. The tint thins there to let backdrop colors through.
+    /// Defaults to zero for a uniform tint.
+    pub edge_light: f32,
+    /// Optional interleaved X/Y bytes, sampled over the local rectangle
+    /// after blur and before saturation. Each shift is `scale * (byte / 255 - 0.5)` logical pixels.
+    pub displacement: Option<crate::DisplacementMap>,
+}
+
+impl Default for CompositorEffect {
+    fn default() -> Self {
+        Self {
+            corner_radius: 0.,
+            blur: 0.,
+            saturation: 1.,
+            tint: [0.; 4],
+            edge_light: 0.,
+            displacement: None,
+        }
+    }
+}
 
 /// One host/shader parameter type. Every member occupies a 16-byte uniform slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -80,6 +116,11 @@ impl ShaderValue {
 pub enum ShaderInput {
     /// The rendered descendants before this effect.
     Subtree,
+    /// Earlier GPU draws in this canvas, within the effect bounds plus its sampling outset.
+    /// Use on a leaf draw with no captured children. Native elements and separate canvas
+    /// layers (including independently scrolling layers) are outside this image.
+    /// A program can sample either a backdrop or its subtree, never both.
+    Backdrop,
     /// A uniform rectangle over the primitive’s local layout bounds, in straight RGBA8.
     /// Sampling returns premultiplied color, with transparency outside the rectangle.
     /// A program with no `Subtree` input runs without rasterizing descendants.
@@ -115,6 +156,13 @@ pub struct ShaderProgram {
 }
 
 impl ShaderProgram {
+    /// Whether any pass samples earlier draws on the same canvas.
+    pub fn samples_backdrop(&self) -> bool {
+        self.passes
+            .iter()
+            .any(|pass| pass.inputs.contains(&ShaderInput::Backdrop))
+    }
+
     /// Whether any pass needs the rasterized GPU descendants.
     pub fn samples_subtree(&self) -> bool {
         self.passes
@@ -179,6 +227,9 @@ impl ShaderEffect {
             {
                 return Err("shader lighting frame must be finite".into());
             }
+        }
+        if self.program.samples_backdrop() && self.program.samples_subtree() {
+            return Err("a shader cannot sample both a backdrop and a subtree".into());
         }
         let passes = self.program.passes;
         if passes.is_empty() || passes.len() > 8 || self.parameters.len() != passes.len() {
@@ -364,6 +415,34 @@ mod tests {
         effect.program = &DUPLICATE;
         effect.parameters[0] = vec![ShaderValue::Float(8.); 2];
         assert!(effect.encode_parameters().is_err());
+    }
+
+    #[test]
+    fn rejects_mixed_backdrop_and_subtree_sources_across_passes() {
+        const PASS: ShaderPass = ShaderPass {
+            label: "glass",
+            source: "",
+            parameters: &[],
+            inputs: [ShaderInput::Backdrop; 2],
+            downsample: 1,
+        };
+        static MIXED: ShaderProgram = ShaderProgram {
+            label: "mixed sources",
+            passes: &[
+                PASS,
+                ShaderPass {
+                    inputs: [ShaderInput::Pass(0), ShaderInput::Subtree],
+                    ..PASS
+                },
+            ],
+        };
+        let effect = ShaderEffect {
+            program: &MIXED,
+            parameters: vec![vec![], vec![]],
+            lighting: None,
+            outset: 0.,
+        };
+        assert!(effect.encode_parameters().unwrap_err().contains("backdrop"));
     }
 
     #[test]

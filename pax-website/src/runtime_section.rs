@@ -1,4 +1,5 @@
-use crate::{copy_fade, DeviceCarousel, HeroSection, SiteTheme};
+use crate::charcoal_panel::CharcoalPanel;
+use crate::{DeviceCarousel, SiteTheme};
 use pax_kit::*;
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
@@ -13,11 +14,6 @@ pub struct RuntimeSection {
     pub cube_showing: Property<bool>,
     pub stage_top: Property<f64>,
     pub stage_height: Property<f64>,
-    pub copy_target: Property<f64>,
-    pub copy_playhead: Property<f64>,
-    pub lift_heading: Property<f64>,
-    pub lift_platforms: Property<f64>,
-    pub lift_rendering: Property<f64>,
 }
 
 fn stage_height(width: f64, viewport: f64) -> f64 {
@@ -47,12 +43,7 @@ pub(crate) fn pending_section_height(width: f64, viewport: f64) -> f64 {
 }
 
 impl RuntimeSection {
-    pub fn copy_visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
-        self.copy_target.set_if_neq(copy_fade::target(ctx, event));
-    }
-
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
-        copy_fade::bind(ctx, &self.copy_target, &self.copy_playhead);
         crate::section_layout::bind_compact(ctx, &self.compact, COMPACT_BREAKPOINT_PX);
         let bounds = ctx.bounds_self.clone();
         let viewport = ctx.viewport.clone();
@@ -66,14 +57,14 @@ impl RuntimeSection {
     }
 
     pub fn measure_heading(&mut self, ctx: &NodeContext) {
-        // Follow wrapping, not the heading's animated scale and translation.
         let measured = ctx.measured_size.clone();
         let deps = [measured.untyped()];
         self.stage_top
             .replace_with(LocalProperty::computed_with_cutoff(
                 move || {
                     let heading = measured.get().map_or(0., |(_, h)| h);
-                    crate::section_layout::SECTION_EDGE_PX + heading + 18.
+                    // The compact stage starts inside the padded card.
+                    20. + heading + 18.
                 },
                 &deps,
                 PartialEq::eq,
@@ -105,7 +96,7 @@ mod tests {
         let padding = crate::section_layout::SECTION_EDGE_PX;
         assert_eq!(section_height(false, 684., 500.), 684. + padding);
         assert_eq!(section_height(false, 540., 618.), 618. + padding);
-        let stack = 92. + 18. + 398. + 24. + 350.;
+        let stack = 20. + 92. + 18. + 398. + 24. + 350. + 20.;
         assert_eq!(section_height(true, 398., stack), stack + 32. + padding);
     }
 

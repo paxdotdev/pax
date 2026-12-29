@@ -26,4 +26,4 @@ Optional override for whether autosize manages the `y` axis.
 ##### `corner_radius`
 Type: `Property`<`f64`>
 
-Corner radius used when the group materializes a native surface, in pixels.
+Corner radius of this group’s LiquidGlass surface, in pixels.

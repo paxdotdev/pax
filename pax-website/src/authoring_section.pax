@@ -22,18 +22,22 @@
             height={!self.animate ? (self.editor.demo_y)px : (self.editor.intro ? 100% : 0px)}>
             // The printed plunger folds with the blind. Keep a native name for assistive tech.
             if self.animate && self.editor.intro && !self.showing {
-                <Button id=example_button label="Demo" x=50% y={(self.button_y)px} anchor_y=0%
-                    width={(self.button_size)px} height={(self.button_size)px} corner_radius={self.button_size / 2}
+                <Button id=example_button label="Demo" class="cap"
+                    corner_radius={self.invitation.button_size / 2}
                     color=TRANSPARENT hover_color=TRANSPARENT style={fill: TRANSPARENT, font_size: 1px}
                     @mouse_down=self.press @mouse_up=self.release @mouse_cancel=self.cancel
                     @touch_start=self.touch_start @touch_end=self.touch_end @touch_cancel=self.touch_cancel
                     @button_click=self.show_example/>
             }
-            <Group class="copy" @viewport_proximity_change=self.copy_visibility>
+            <Group class="copy">
                 ///@reader.h2
                 <Text id=language_title class="headline">A declarative language for interactive graphics</Text>
                 ///@reader.h3
                 <Text id=language_subtitle class="subhead">Designed as a companion to Rust.</Text>
+                ///@reader.ignore
+                if !self.animate {
+                    <CharcoalPanel width=100% height=100% light_mode={self.light_mode} _raycastable=false/>
+                }
             </Group>
         </Frame>
         ///@reader.ignore
@@ -57,6 +61,10 @@
                 <Group width=100% height=100% anchor=0px z=320px opacity={self.pose.sheet_opacity}
                     scale_x={self.compact ? 100% : (100 * self.pose.panel_scale)%}
                     scale_y={self.compact ? (100 * self.pose.panel_scale)% : 100%}>
+                    // Keep the chase outside the full-sheet capture while the blind is still.
+                    if !self.showing {
+                        <MarqueeArrow class="arrow" columns={self.lit_columns} vertical={self.compact}/>
+                    }
                     if self.pose.bar_opacity > 0 && self.recovery == 0 {
                         <Rectangle class="closed_blind"/>
                     }
@@ -67,15 +75,23 @@
                             <Group width=100% height=100% anchor=0px
                                 x={self.compact ? 0px : (self.shake)px} y={self.compact ? (self.shake)px : 0px}>
                                 // Light the cap on the page plane, before the sheet flattens it above the room.
-                                <ArcadeButton x=50% y={(self.button_y)px} anchor_y=0% z=-320px
-                                    width={(self.button_size)px} height={(self.button_size)px} press={self.depression}>
+                                <ArcadeButton class="cap" z=-320px
+                                    press={self.depression}>
                                     <DemoInk width=100% height=100% _raycastable=false/>
                                 </ArcadeButton>
+                                // The first captured frame can lag ignition. Keep the cold
+                                // sockets printed underneath the independently lit bulbs.
+                                <MarqueeArrow class="arrow" columns={self.showing ? self.lit_columns : 0}
+                                    vertical={self.compact} outage={Math::min(0.4, self.smoke_age)}/>
                                 <Group class="copy" _raycastable=false>
                                     <Path class=["headline", "print_ink"] elements={self.title_ink}/>
                                     <Path class=["subhead", "print_ink"] elements={self.subtitle_ink}/>
+                                    <CharcoalPanel width=100% height=100% light_mode={self.light_mode}
+                                        printed=true _raycastable=false/>
                                 </Group>
                             </Group>
+                            // Give just the lens a paper backing. The cap sits on a deeper plane.
+                            <Rectangle class=["copy", "site_ink"] _raycastable=false/>
                         </PleatedBlind>
                     }
                 </Group>
@@ -107,28 +123,35 @@
         fill: {paint: {SiteTheme::ink(self.light_mode)}, material: {Material::unlit()}, opacity: {self.pose.bar_opacity}}
     }
     .copy {
-        y: {(self.top)px} anchor_y: 0% width: 100%
-        height: {(self.subtitle - self.top + self.subtitle_height)px}
+        x: {(self.invitation.card_x)px} y: {(self.invitation.card_y)px} anchor: 0%
+        width: {(self.invitation.card_width)px} height: {(self.invitation.card_height)px}
+    }
+    .cap {
+        x: {(self.invitation.button_x)px} y: {(self.invitation.button_y)px} anchor: 50%
+        width: {(self.invitation.button_size)px} height: {(self.invitation.button_size)px}
+    }
+    .arrow {
+        x: {(self.invitation.arrow_x)px} y: {(self.invitation.arrow_y)px} anchor: 50%
+        width: {(self.invitation.arrow_length * (self.compact ? 0.8 : 1))px}
+        height: {(self.invitation.arrow_length * (self.compact ? 1 : 0.8))px}
+        _raycastable: false
     }
     .print_ink {
         smoothing: PathSmoothing::None _raycastable: false
-        fill: {paint: {SiteTheme::paper(self.light_mode)}, material: {Material::unlit()}}
+        fill: {paint: {SiteTheme::paper(false)}, material: {Material::unlit()}}
     }
     .headline {
-        x: 50% width: {(self.title_width)px} height: {(self.title_height)px}
-        opacity: {1.0 - self.lift_heading}
-        transform: {HeroSection::lift(self.lift_heading, 14.0)}
+        x: 50% width: {(self.invitation.column)px}
+        y: {(self.invitation.title_y)px} anchor_y: 0% height: {(self.invitation.title_height)px}
     }
     .subhead {
-        x: {(self.margin)px} anchor_x: 0% width: {100% - (self.margin * 2)px}
-        y: {(self.subtitle - self.top)px} anchor_y: 0% height: {(self.subtitle_height)px}
-        opacity: {1.0 - self.lift_subtitle}
-        transform: {HeroSection::lift(self.lift_subtitle, 12.0)}
+        x: 50% width: {(self.invitation.column)px}
+        y: {(self.invitation.subtitle_y)px} anchor_y: 0% height: {(self.invitation.subtitle_height)px}
     }
     #language_title {
         style: {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
-            font_size: {(self.title_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+            font_size: {(self.invitation.title_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(@gpu ? false : self.light_mode)}
             align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Center
             align_multiline: TextAlignHorizontal::Center
         }
@@ -136,19 +159,9 @@
     #language_subtitle {
         style: {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
-            font_size: {(self.subtitle_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+            font_size: {(self.invitation.subtitle_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(@gpu ? false : self.light_mode)}
             align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Center
             align_multiline: TextAlignHorizontal::Center
         }
-    }
-}
-
-@timeline copy_fade {
-    duration: 1000,
-    playhead: {self.copy_playhead},
-    loop: false,
-    self {
-        lift_heading: { 0%: 1, Hold, 3%: 1, Linear, 26%: 0, Hold, 56%: 0, Linear, 79%: 1, 100%: 1, }
-        lift_subtitle: { 0%: 1, Hold, 21%: 1, Linear, 44%: 0, Hold, 74%: 0, Linear, 97%: 1, 100%: 1, }
     }
 }

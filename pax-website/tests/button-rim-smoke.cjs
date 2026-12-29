@@ -39,27 +39,34 @@ async function readGlint(encoded) {
 
 // A 56px pill has a 28px end radius. Three pixels in from either edge,
 // the silhouette should be about 15px narrower on each side than at its center.
-async function pillInsets({encoded, center}) {
+async function pillProfile({encoded, center}) {
     const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
     const image = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
     const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d');
     ctx.drawImage(image, 0, 0);
     const {data, width, height} = ctx.getImageData(0, 0, image.width, image.height);
     const edge = (y, direction) => {
-        // Start outside the centered label and follow the white pool to the dark cloth.
+        // Start outside the centered label and follow the white face to the dark cloth.
         let x = center + 60 * direction;
         while (x > 0 && x < width && data[(y * width + x) * 4] > 120) x += direction;
         return x;
     };
-    return [-1, 1].flatMap(direction => [3, height - 4].map(y =>
+    const insets = [-1, 1].flatMap(direction => [3, height - 4].map(y =>
         direction * (edge(Math.floor(height / 2), direction) - edge(y, direction))));
+    // Sample beside the label, well inside the bevel even at phone widths.
+    const point = (Math.floor(height / 2) * width + center + 60) * 4;
+    const white = Math.min(...data.slice(point, point + 3));
+    // Sample away from the label and the antialiased perimeter.
+    const top = data[(3 * width + center) * 4];
+    const lowlight = data[(Math.floor(0.89 * height) * width + center) * 4];
+    return {insets, white, top, lowlight};
 }
 
 for (const width of [1280, 390]) {
-    test(`the hero has a pill silhouette and both pool faces stay rimless at ${width}px`, async () => {
+    test(`the solid white pill has a subtle lower shade and both rims stay neutral at ${width}px`, async () => {
         const browser = await chromium.launch({channel: 'chrome'});
         try {
-            // Hold the water still while sampling the silhouettes.
+            // Hold the lighting still while sampling the silhouettes.
             const page = await browser.newPage({
                 viewport: {width, height: 950},
                 deviceScaleFactor: 1,
@@ -84,14 +91,17 @@ for (const width of [1280, 390]) {
             };
             const ctaX = Math.round(box.x + box.width / 2), ctaY = Math.round(box.y + box.height / 2);
             const face = await page.screenshot({clip: {x: 0, y: ctaY - 28, width, height: 56}});
-            const insets = await page.evaluate(pillInsets, {encoded: face.toString('base64'), center: ctaX});
+            const {insets, white, top, lowlight} = await page.evaluate(pillProfile, {
+                encoded: face.toString('base64'), center: ctaX,
+            });
+            assert(white >= 240 && top >= 235, 'white face looks gray over dark artwork');
+            assert(white - lowlight >= 15 && white - lowlight <= 35, 'unexpected lower shade ' + lowlight);
             for (const inset of insets) assert.ok(inset >= 11 && inset <= 19, `unexpected pill insets ${insets}`);
             const cta = await sampleEdge(ctaX, ctaY, ctaY - 30, 76);
-            assert(!cta.oneCycle && !cta.centerHue, 'the water face must not acquire a CMY rim');
+            assert(!cta.oneCycle && !cta.centerHue, 'the white face must not acquire a CMY rim');
             const readAt = dx => sampleEdge(Math.round(tab.x + tab.width / 2) + dx,
                 Math.round(tab.y + tab.height / 2), Math.round(tab.y) - 2, 36);
-            // SiteTheme explicitly disables source_tab_rim. Moving the pointer
-            // along the tab should leave the same neutral edge as the hero CTA.
+            // Both the source tab and the hero action should stay neutral on hover.
             for (const dx of [-24, -12, 0, 12, 24]) {
                 const {centerHue, oneCycle} = await readAt(dx);
                 assert(!centerHue && !oneCycle, `unexpected chromatic rim at offset ${dx}`);

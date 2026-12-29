@@ -580,16 +580,17 @@ impl RenderBackend<'_> {
                 bytes.resize((pass.parameters.len() + 1) * 16, 0);
             }
         }
-        let (source, rect) = if effect.program.samples_subtree() {
-            let (texture, rect) = self
-                .retained_surfaces
-                .as_ref()
-                .unwrap()
-                .effect_source(capture::CaptureKey::EffectSource(id));
-            (Some(texture), rect)
-        } else {
-            (None, aligned_rect)
-        };
+        let (source, rect) =
+            if effect.program.samples_subtree() || effect.program.samples_backdrop() {
+                let (texture, rect) = self
+                    .retained_surfaces
+                    .as_ref()
+                    .unwrap()
+                    .effect_source(capture::CaptureKey::EffectSource(id));
+                (Some(texture), rect)
+            } else {
+                (None, aligned_rect)
+            };
         let mapping = projection.mapping();
         let inverse = mapping
             .inverse()
@@ -731,7 +732,7 @@ impl RenderBackend<'_> {
                             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                         });
                 let input = |input| match input {
-                    ShaderInput::Subtree => source_view.as_ref().unwrap(),
+                    ShaderInput::Subtree | ShaderInput::Backdrop => source_view.as_ref().unwrap(),
                     // Both slots share a bind group layout. Constant sampling never reads this view.
                     ShaderInput::SolidColor(_) => self.alpha_masks.transparent_view(),
                     ShaderInput::Pass(n) => passes[n].target.view(),

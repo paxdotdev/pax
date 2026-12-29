@@ -11,7 +11,7 @@ if self.animated {
 <Mask width=100% height=100%>
     <LetterCard id=letter_card x=50% y={self.animated ? (self.sheet.card_y)px : 50%} anchor_y=50%
         width={(self.panel_width * 0.91)px} height={(self.panel_height)px}
-        light_mode={self.light_mode} ink={self.animated ? self.sheet.ink : 1} content_height=bind:self.panel_height/>
+        light_mode={@gpu ? false : self.light_mode} content_height=bind:self.panel_height/>
     if self.animated {
         <Path width=100% height=100% fill=BLACK elements={self.sheet.opening}/>
     } else {
@@ -45,24 +45,46 @@ if self.animated {
             </Group>
         }
         <PaperFaces width=100% height=100% faces={self.sheet.back}/>
-        if self.sheet.shadow_size > 0 {
-            // Project a soft disk onto the floor, as in Increment Cube.
-            <Group x={(self.sheet.shadow_x)px} y={(self.sheet.shadow_y)px} anchor=50%
-                width=240px height=240px scale_x={(self.sheet.shadow_size / 2.4)%}
-                scale_y={(self.sheet.shadow_size * 0.18 / 2.4)%} _raycastable=false>
-                <Ellipse width=100% height=100% _raycastable=false
-                    fill={material: {Material::unlit()}, opacity: {(self.sheet.shadow_opacity * 100)%},
-                        paint: @gradient {
-                            radial: { start: [50%,50%], end: [50%,50%], radius: 120 }
-                            0%: {self.light_mode ? rgb(61,42,26) : BLACK}
-                            100%: {self.light_mode ? rgba(61,42,26,0) : rgba(0,0,0,0)}
-                        }}/>
-            </Group>
+        if self.sheet.swimming {
+            <AquariumArt class="drawing" part=AquariumPart::Crab progress={self.sheet.crab}
+                x={(self.sheet.crab_x)px} y={(self.sheet.crab_y)px} anchor=50%
+                width={(self.sheet.radius * 4.8)px} height={(self.sheet.radius * 3.2)px}
+                phase={self.sheet.stride} yaw={self.sheet.yaw} drive={self.sheet.drive}
+                pinch={self.sheet.pinch}/>
+            <AquariumArt class="drawing" part=AquariumPart::Coral progress={self.sheet.coral}
+                phase={self.sheet.wave} tank_width={self.sheet.tank_width} tank_height={self.sheet.tank_height}
+                x=15% y=85% anchor_x=50% anchor_y=86%
+                width={(self.sheet.coral_size)px} height={(self.sheet.coral_size)px}/>
+            <AquariumArt class="drawing" part=AquariumPart::Urchin progress={self.sheet.urchin}
+                x=84% y=83% anchor_x=50% anchor_y=86%
+                width={(self.sheet.urchin_size)px} height={(self.sheet.urchin_size)px}/>
+            if self.sheet.shadow_size > 0 {
+                // Project a soft disk onto the floor, as in Increment Cube.
+                <Group x={(self.sheet.shadow_x)px} y={(self.sheet.shadow_y)px} anchor=50%
+                    width=240px height=240px scale_x={(self.sheet.shadow_size / 2.4)%}
+                    scale_y={(self.sheet.shadow_size * 0.18 / 2.4)%} _raycastable=false>
+                    <Ellipse width=100% height=100% _raycastable=false
+                        fill={material: {Material::unlit()}, opacity: {(self.sheet.shadow_opacity * 100)%},
+                            paint: @gradient {
+                                radial: { start: [50%,50%], end: [50%,50%], radius: 120 }
+                                0%: {self.light_mode ? rgb(61,42,26) : BLACK}
+                                100%: {self.light_mode ? rgba(61,42,26,0) : rgba(0,0,0,0)}
+                            }}/>
+                </Group>
+            }
+            <AquariumArt class="drawing" part=AquariumPart::Floor progress={self.sheet.floor}
+                width=100% y=100% height=26% phase={self.sheet.wave}/>
+            <AquariumArt class="drawing" part=AquariumPart::Wall progress={self.sheet.wall}
+                width=100% height={74% + 1px} phase={self.sheet.wave}/>
         }
     </Frame>
 }
 <Rectangle width=100% height=100% fill={SiteTheme::ink(self.light_mode)}/>
 
 @settings {
+    .drawing {
+        light_mode: {self.light_mode}
+        _raycastable: false
+    }
     @mount: mount
 }

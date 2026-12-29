@@ -1,0 +1,18 @@
+<Text class="key" y=0px>Clear</Text>
+<Text class="key" y=164px>Regular</Text>
+<GlassStrip x=112px width=764px height=144px glass={self.glass} variant=LiquidGlassVariant::Clear/>
+<GlassStrip x=112px y=164px width=764px height=144px glass={self.glass} variant=LiquidGlassVariant::Regular/>
+
+@settings {
+    .key {
+        x: 24px
+        width: 84px
+        height: 144px
+        style: {
+            font: "Arial"
+            font_size: 17px
+            fill: rgb(239, 239, 240)
+            align_vertical: TextAlignVertical::Center
+        }
+    }
+}

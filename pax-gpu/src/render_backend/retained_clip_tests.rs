@@ -6031,6 +6031,264 @@ fn shader_effect_shares_live_programs_and_keeps_tile_outputs_private() {
     assert_eq!(draw(&mut last, &PROGRAMS[0], [255, 0, 0, 255], 1), 1);
 }
 
+// Copy the eight pixels immediately under an offset lens. Reading outside the
+// layout makes the sampled color distinguishable from the final composite.
+#[cfg(feature = "shaders")]
+fn backdrop_shift() -> pax_runtime_api::ShaderEffect {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "backdrop shift",
+        passes: &[ShaderPass {
+            label: "offset",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> {
+                if p.x < 0.0 || p.x >= 8.0 || p.y < 0.0 || p.y >= 8.0 { return vec4<f32>(0.0); }
+                return sample_input0(p - vec2<f32>(12.0, 0.0));
+            }",
+            parameters: &[],
+            inputs: [ShaderInput::Backdrop; 2],
+            downsample: 1,
+        }],
+    };
+    ShaderEffect {
+        program: &PROGRAM,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 12.,
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn backdrop_replays_only_earlier_draws_and_tracks_order() {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    let (_layer, mut renderer, device) = retained_update_renderer(true);
+    let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let draw = |r: &mut WgpuRenderer<'_>, id, z, color| {
+        r.begin_node(id, z, 0);
+        r.fill_path(rect(0., 0., 8., 8.), Fill::Solid(color));
+        r.end_node(id);
+    };
+    draw(&mut renderer, 1, 0, Color::rgba(1., 0., 0., 1.));
+    draw(&mut renderer, 3, 3, Color::rgba(0., 1., 0., 1.));
+    renderer.begin_shader_effect(
+        2,
+        2,
+        &backdrop_shift(),
+        Transform2D::translation(12., 0.),
+        (8., 8.),
+        &[],
+        &[],
+    );
+    renderer.end_shader_effect();
+
+    // These two earlier magenta draws live in a detached mask and in another
+    // effect's private subtree. Neither should contribute to this lens.
+    let magenta = Color::rgba(1., 0., 1., 1.);
+    renderer.begin_node(90, 4, 0);
+    renderer.save();
+    renderer.begin_alpha_source(Transform2D::identity(), 0.);
+    draw(&mut renderer, 91, 0, magenta);
+    renderer.end_alpha_source();
+    renderer.fill_path(rect(26., 26., 4., 4.), Fill::Solid(magenta));
+    renderer.restore();
+    renderer.end_node(90);
+
+    static PRIVATE: ShaderProgram = ShaderProgram {
+        label: "private",
+        passes: &[ShaderPass {
+            label: "discard private source",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }",
+            parameters: &[],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        }],
+    };
+    let private = ShaderEffect {
+        program: &PRIVATE,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 0.,
+    };
+    renderer.begin_shader_effect(
+        9,
+        10,
+        &private,
+        Transform2D::identity(),
+        (8., 8.),
+        &[],
+        &[8],
+    );
+    draw(&mut renderer, 8, 1, magenta);
+    renderer.end_shader_effect();
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    for (frame, (front, lens)) in [
+        ([0, 255, 0, 255], red),
+        (blue, red),
+        (blue, blue),
+        (red, red),
+        ([0; 4], [0; 4]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match frame {
+            1 => draw(&mut renderer, 3, 3, Color::rgba(0., 0., 1., 1.)),
+            2 => assert!(renderer.update_node_orders(&[(3, 1)])),
+            3 => {
+                renderer.remove_node(3);
+            }
+            4 => {
+                renderer.remove_node(1);
+            }
+            _ => {}
+        }
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let result = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(&result, 4, 4, front);
+        assert_pixel(&result, 16, 4, lens);
+        let stats = renderer.take_resource_churn_stats();
+        if frame == 1 {
+            assert_eq!(stats.effect_source_cache_hits, 2);
+            assert_eq!(stats.effect_passes, 0);
+        } else if frame > 1 {
+            assert_eq!(stats.effect_source_renders, 1);
+        }
+    }
+    assert!(pollster::block_on(errors.pop()).is_none());
+}
+
+#[cfg(all(feature = "shaders", feature = "3d"))]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn backdrop_tracks_presentation_layers_before_retained_order() {
+    use pax_runtime_api::DepthPlane;
+    let (_layer, mut renderer, device) = retained_update_renderer(true);
+    let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for (id, color) in [
+        (1, Color::rgba(1., 0., 0., 1.)),
+        (3, Color::rgba(0., 0., 1., 1.)),
+    ] {
+        renderer.begin_node(id, id as i32, 0);
+        renderer.fill_path(rect(0., 0., 8., 8.), Fill::Solid(color));
+        renderer.end_node(id);
+    }
+    let plane = |presentation_layer| {
+        Some(DepthPlane {
+            presentation_layer,
+            ..Default::default()
+        })
+    };
+    renderer.begin_shader_effect(
+        2,
+        2,
+        &backdrop_shift(),
+        Transform2D::translation(12., 0.),
+        (8., 8.),
+        &[],
+        &[],
+    );
+    renderer.set_node_depth_plane(2, plane(1));
+    renderer.end_shader_effect();
+
+    // The lens stays in layer one. Red has a smaller z and blue a larger
+    // one. Only the presentation layers change from frame to frame.
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    for (frame, (red_layer, blue_layer, expected)) in [
+        (0, 1, red),
+        (2, 1, [0; 4]),
+        (2, 0, blue),
+        (1, 0, red),
+        (1, 2, red),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        renderer.set_node_depth_plane(1, plane(red_layer));
+        renderer.set_node_depth_plane(3, plane(blue_layer));
+        assert!(renderer.pending_repaint());
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(&image, 16, 4, expected);
+    }
+    assert!(pollster::block_on(errors.pop()).is_none());
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn backdrop_reads_neighbor_edits_and_applies_shared_fade_once() {
+    use pax_runtime_api::OpacityScope;
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for (frame, expected) in [
+        [128, 0, 0, 128],
+        [0, 0, 128, 128],
+        [0, 0, 64, 64],
+        [0, 0, 32, 32],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fade = OpacityScope {
+            node_id: 77,
+            opacity: if frame == 3 { 0.25 } else { 0.5 },
+        };
+        if frame < 2 {
+            renderer.begin_node(1, 0, 0);
+            let color = if frame == 0 {
+                Color::rgba(1., 0., 0., 1.)
+            } else {
+                Color::rgba(0., 0., 1., 1.)
+            };
+            renderer.fill_path(rect(-12., 0., 8., 8.), Fill::Solid(color));
+            renderer.end_node(1);
+            assert!(renderer.pending_repaint(), "off-tile edit is sampled");
+        }
+        let scopes = [
+            fade,
+            OpacityScope {
+                node_id: 78,
+                opacity: 0.5,
+            },
+        ];
+        renderer.set_node_opacity_scopes(1, &scopes[..if frame < 2 { 1 } else { 2 }]);
+        if frame == 0 || frame == 3 {
+            // The second lens sees the first one's output, with the same group fade.
+            for (id, x) in [(3, 12.), (2, 0.)] {
+                renderer.begin_shader_effect(
+                    id,
+                    id as i32,
+                    &backdrop_shift(),
+                    Transform2D::translation(x, 0.),
+                    (8., 8.),
+                    &scopes[..1],
+                    &[],
+                );
+                renderer.end_shader_effect();
+            }
+        }
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let result = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(&result, 4, 4, expected);
+        assert_pixel(&result, 16, 4, expected);
+        let stats = renderer.take_resource_churn_stats();
+        if frame == 3 {
+            assert_eq!(stats.effect_source_cache_hits, 2);
+            assert_eq!(stats.effect_passes, 0);
+        }
+    }
+    assert!(pollster::block_on(errors.pop()).is_none());
+}
+
 #[cfg(feature = "shaders")]
 #[test]
 #[ignore = "requires a macOS Metal device"]

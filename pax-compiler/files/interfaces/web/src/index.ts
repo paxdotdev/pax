@@ -1644,6 +1644,14 @@ function processMessage(unwrapped_msg: any, chassis: PaxChassisWeb, objectManage
     }else if (unwrapped_msg["NativeImageDelete"]) {
         let msg = unwrapped_msg["NativeImageDelete"];
         nativePool.nativeImageDelete(msg)
+    } else if (unwrapped_msg["CompositorSurfaceCreate"]) {
+        const patch: AnyCreatePatch = objectManager.getFromPool(ANY_CREATE_PATCH);
+        patch.fromPatch(unwrapped_msg["CompositorSurfaceCreate"]);
+        nativePool.compositorSurfaceCreate(patch);
+    } else if (unwrapped_msg["CompositorSurfaceUpdate"]) {
+        nativePool.compositorSurfaceUpdate(unwrapped_msg["CompositorSurfaceUpdate"]);
+    } else if (unwrapped_msg["CompositorSurfaceDelete"] !== undefined) {
+        nativePool.compositorSurfaceDelete(unwrapped_msg["CompositorSurfaceDelete"]);
     } else if (unwrapped_msg["NativeVideoCreate"]) {
         const patch: AnyCreatePatch = objectManager.getFromPool(ANY_CREATE_PATCH);
         patch.fromPatch(unwrapped_msg["NativeVideoCreate"]);

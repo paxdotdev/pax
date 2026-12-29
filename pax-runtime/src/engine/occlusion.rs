@@ -353,6 +353,13 @@ impl OcclusionRecord {
         self.scrolls || (!web && self.clip.is_some())
     }
 
+    // A GPU backing needs its canvas even when it is the only draw on a
+    // scroller layer. It deliberately contributes no native cutout path.
+    fn counts_as_drawable(&self) -> bool {
+        self.opacity > f64::EPSILON
+            && (self.path_bounds.is_some() || (self.layer == Layer::Canvas && self.before_children))
+    }
+
     fn participates_in_coverage(&self) -> bool {
         self.layer != Layer::DontCare || self.clip.is_some() || self.scrolls
     }
@@ -735,6 +742,21 @@ impl RuntimeContext {
     }
 }
 
+// The initial traversal and both incremental checks must classify optional
+// backing surfaces identically, including their order relative to children.
+fn surface_order(node: &ExpandedNode, instance: &dyn crate::InstanceNode) -> (Layer, bool) {
+    if node.has_shader_backing() {
+        (Layer::Canvas, true)
+    } else if instance.materializes_native_surface(node) {
+        (
+            Layer::Native,
+            instance.materializes_native_surface_before_children(node),
+        )
+    } else {
+        (instance.base().flags().layer, false)
+    }
+}
+
 /// Reconcile structural changes, otherwise update only dirty geometry and overlapping masks.
 pub fn update_node_occlusion(root_node: &Rc<ExpandedNode>, ctx: &RuntimeContext) {
     update_node_occlusion_observed(root_node, ctx, &mut |_| {});
@@ -789,11 +811,7 @@ pub(crate) fn update_node_occlusion_observed(
                     return Some(("missing-node", Some(*id)));
                 };
                 let instance = borrow!(node.instance_node);
-                let layer = if instance.materializes_native_surface(&node) {
-                    Layer::Native
-                } else {
-                    instance.base().flags().layer
-                };
+                let (layer, before) = surface_order(&node, instance.as_ref());
                 // An isolated scroller can move/resize like an existing clip:
                 // preserve its content layer and repair the affected branch.
                 // Changing ownership or losing an invertible coordinate frame
@@ -812,9 +830,7 @@ pub(crate) fn update_node_occlusion_observed(
                 } else if record.clip.is_some() != node.world_clip_geometry.get().0.is_some() {
                     "clip-topology"
                 } else if record.layer != layer
-                    || record.before_children
-                        != (instance.materializes_native_surface(&node)
-                            && instance.materializes_native_surface_before_children(&node))
+                    || record.before_children != before
                     || record.unclippable
                         != node
                             .get_common_properties()
@@ -895,7 +911,7 @@ pub(crate) fn update_node_occlusion_observed(
             let record = state.records.get_mut(&id).unwrap();
             if record.layer != Layer::DontCare {
                 let geometry = ctx.canvas_geometry_for_node(&node);
-                if record.path_bounds.is_some() && record.opacity > f64::EPSILON {
+                if record.counts_as_drawable() {
                     *state.canvas_counts.entry(geometry.layer).or_default() += 1;
                 }
                 record.coverage_bounds =
@@ -1004,7 +1020,7 @@ pub(crate) fn update_node_occlusion_observed(
                 if let Some(bounds) = record.coverage_bounds.query_rect() {
                     affected.extend(ctx.compositing_nodes_intersecting(old.layer, &[bounds], true));
                 }
-                if record.path_bounds.is_some() && record.opacity > f64::EPSILON {
+                if record.counts_as_drawable() {
                     *state.canvas_counts.entry(old.layer).or_default() -= 1;
                 }
             }
@@ -1019,9 +1035,9 @@ pub(crate) fn update_node_occlusion_observed(
                     &[bounds],
                     true,
                 ));
-                if record.path_bounds.is_some() && record.opacity > f64::EPSILON {
-                    *state.canvas_counts.entry(geometry.layer).or_default() += 1;
-                }
+            }
+            if record.counts_as_drawable() {
+                *state.canvas_counts.entry(geometry.layer).or_default() += 1;
             }
         } else {
             affected.insert(id);
@@ -1336,12 +1352,7 @@ fn try_reconcile_structure(
             .topology
             .begin(id, parent, layer_id, container, walk.next_layer);
         let instance = borrow!(node.instance_node);
-        let native = instance.materializes_native_surface(node);
-        let layer = if native {
-            Layer::Native
-        } else {
-            instance.base().flags().layer
-        };
+        let (layer, before) = surface_order(node, instance.as_ref());
         let scrolls = instance.scrolls_content(node);
         let owns_layer = scrolls
             && ctx
@@ -1357,7 +1368,6 @@ fn try_reconcile_structure(
         if old.is_some() && owns_layer != state.owned_layers.contains_key(&id) {
             return false;
         }
-        let before = native && instance.materializes_native_surface_before_children(node);
         let unclippable = node
             .get_common_properties()
             .borrow()
@@ -1829,7 +1839,7 @@ fn try_reconcile_structure(
         if !refresh_membership {
             removed_clips.extend(record.inherited_coverage_clips().iter().copied());
         }
-        if record.path_bounds.is_some() && record.opacity > f64::EPSILON {
+        if record.counts_as_drawable() {
             if let Some(geometry) = &record.geometry {
                 *state.canvas_counts.entry(geometry.layer).or_default() -= 1;
             }
@@ -3203,14 +3213,7 @@ fn update_node_occlusion_recursive(
     let allow_scroller_vector_layers = globals.browser_allows_scroller_vector_layers.get()
         && (globals.browser_allows_nested_scroller_vector_layers.get()
             || active_container.is_none());
-    let materializes_native_surface = instance_node.materializes_native_surface(node);
-    let materializes_native_surface_before_children = materializes_native_surface
-        && instance_node.materializes_native_surface_before_children(node);
-    let layer = if materializes_native_surface {
-        Layer::Native
-    } else {
-        instance_node.base().flags().layer
-    };
+    let (layer, before_children) = surface_order(node, instance_node.as_ref());
     state.records.insert(
         node.id.to_u32(),
         OcclusionRecord {
@@ -3219,7 +3222,7 @@ fn update_node_occlusion_recursive(
             render_layer_id: current_layer_id,
             scrolls: scrolls_content,
             clips_content: instance_node.clips_content(node),
-            before_children: materializes_native_surface_before_children,
+            before_children,
             unclippable: node
                 .get_common_properties()
                 .borrow()
@@ -3293,7 +3296,7 @@ fn update_node_occlusion_recursive(
         Some(active_clip_bounds)
     };
 
-    if materializes_native_surface_before_children {
+    if before_children {
         let new_occlusion = Occlusion {
             render_layer_id: current_layer_id,
             z_index: 0,
@@ -3334,7 +3337,7 @@ fn update_node_occlusion_recursive(
         );
     }
 
-    if materializes_native_surface_before_children {
+    if before_children {
         state.topology.end(topology_index, *next_layer_id);
         return;
     }

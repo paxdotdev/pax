@@ -89,6 +89,13 @@ Type: `Property`<`Option`<[`Fill`](../../../api/pax-runtime-api/drawing.md#fill)
 
 Optional painted face for the source tab. None keeps the contrasting chrome color.
 
+##### `source_tab_glass_tint`
+Type: `Property`<`Option`<[`Color`](../../../api/pax-runtime-api/color.md#color)>>
+
+Tint for a clear Liquid Glass tab on GPU with the `shaders` feature.
+Glass draws over any explicit `source_tab_fill` and replaces the rim and textures.
+Defaults to None.
+
 ##### `inline_source_viewer`
 Type: `Property`<`bool`>
 
@@ -204,6 +211,13 @@ Type: `Property`<`Option`<[`Fill`](../../../api/pax-runtime-api/drawing.md#fill)
 
 Optional painted face for the source tab. None keeps the contrasting chrome color.
 
+##### `source_tab_glass_tint`
+Type: `Property`<`Option`<[`Color`](../../../api/pax-runtime-api/color.md#color)>>
+
+Tint for a clear Liquid Glass tab on GPU with the `shaders` feature.
+Glass draws over any explicit `source_tab_fill` and replaces the rim and textures.
+Defaults to None.
+
 ##### `open`
 Type: `Property`<`bool`>
 
@@ -284,6 +298,13 @@ Optional pool-wave density, independent of the rim. The tab fill supplies the fl
 Type: `Property`<`Option`<[`Fill`](../../../api/pax-runtime-api/drawing.md#fill)>>
 
 Optional painted face for the source tab. None keeps the contrasting chrome color.
+
+##### `source_tab_glass_tint`
+Type: `Property`<`Option`<[`Color`](../../../api/pax-runtime-api/color.md#color)>>
+
+Tint for a clear Liquid Glass tab on GPU with the `shaders` feature.
+Glass draws over any explicit `source_tab_fill` and replaces the rim and textures.
+Defaults to None.
 
 ##### `show_close_tab`
 Type: `Property`<`bool`>

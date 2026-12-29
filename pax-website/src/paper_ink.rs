@@ -1,4 +1,5 @@
 use super::Command;
+use crate::authoring_section::DemoLayout;
 use pax_kit::{PathElement, Size};
 
 struct Paragraph {
@@ -81,42 +82,34 @@ impl Paragraph {
 }
 
 pub(crate) struct Print {
-    pub title_size: f64,
-    pub title_width: f64,
-    pub title_height: f64,
-    pub subtitle_size: f64,
-    pub subtitle_height: f64,
-    pub top: f64,
-    pub subtitle: f64,
-    pub button_size: f64,
-    pub button_y: f64,
+    pub layout: DemoLayout,
     pub bottom: f64,
     pub title_ink: Vec<PathElement>,
     pub subtitle_ink: Vec<PathElement>,
 }
 
 impl Print {
-    pub fn layout(width: f64, stage_height: f64, draw: bool) -> Self {
+    pub fn layout(width: f64, stage: f64, vertical: bool, draw: bool) -> Self {
         let [heading, subhead] = &PRINT;
-        let mobile = width < 900.;
-        let margin = if mobile { 24. } else { (width * 0.06).round() };
-        let column = (width - 2. * margin).max(1.);
-        // Keep “interactive graphics” together, even on a short, wide screen.
-        let title_size = (column / if width < 600. { 10. } else { 13. })
-            .min(stage_height * 0.13)
-            .clamp(24., 148.)
-            .floor();
-        let title_width = column.min(13. * title_size);
-        let fit = ((column - 1.) / subhead.advance(subhead.words)).floor();
-        let subtitle_size = if fit < 18. {
-            22.
+        let row = (0.90 * width).min(1320.);
+        let card_width = if vertical || !draw {
+            (width - 40.).min(612.)
         } else {
-            fit.min(stage_height * 0.056)
-                .min(0.03 * width)
-                .clamp(18., 42.)
-                .round()
-        };
-        let title_lines = heading.wrap(title_width / title_size);
+            row * 0.53
+        }
+        .max(1.)
+        .round();
+        let padding = (card_width * 0.05).clamp(14., 34.).round();
+        let column = (card_width - 2. * padding).max(1.);
+        // Leave “interactive graphics” together on both the two- and three-line layouts.
+        let title_size = (column / if column < 370. { 10.1 } else { 13. })
+            .clamp(16., 48.)
+            .floor();
+        let subtitle_size = (column / (subhead.advance(subhead.words) + 0.25))
+            .min(title_size * 0.57)
+            .clamp(15., 23.)
+            .floor();
+        let title_lines = heading.wrap(column / title_size);
         let subtitle_lines = subhead.wrap(column / subtitle_size);
         let title_line = (heading.line * title_size).round();
         let subtitle_line = (subhead.line * subtitle_size).round();
@@ -124,61 +117,79 @@ impl Print {
             + heading.last_line_bottom(title_lines.last().unwrap(), title_size);
         let subtitle_bottom = subtitle_line * (subtitle_lines.len() - 1) as f64
             + subhead.last_line_bottom(subtitle_lines.last().unwrap(), subtitle_size);
-        let subtitle_cap = (subhead.ascent - subhead.cap_height) * subtitle_size;
-        let gap = (stage_height * 0.067).clamp(21., 48.).round();
-        let button_size = if draw {
-            (width * 0.27)
-                .clamp(137., 212.)
-                .min(stage_height * 0.32)
-                .round()
-        } else {
-            0.
+
+        // Measure padding to the ink rather than the Manrope line boxes.
+        let inset = padding.max(22.);
+        let title_y = (inset - (heading.ascent - heading.cap_height) * title_size).round();
+        let gap = (title_size * 0.62).round();
+        let subtitle_y = (title_y + title_bottom + gap
+            - (subhead.ascent - subhead.cap_height) * subtitle_size)
+            .round();
+        let card_height = (subtitle_y + subtitle_bottom + inset).ceil();
+        let mut layout = DemoLayout {
+            card_x: (width - card_width) / 2.,
+            card_y: 40.,
+            card_width,
+            card_height,
+            column,
+            title_y,
+            title_size,
+            title_height: title_line * title_lines.len() as f64,
+            subtitle_y,
+            subtitle_size,
+            subtitle_height: subtitle_line * subtitle_lines.len() as f64,
+            ..Default::default()
         };
-        // Center the visible group from the first capitals to the bezel.
-        let first_cap = (heading.ascent - heading.cap_height) * title_size;
-        let subtitle_y = (title_bottom + gap - subtitle_cap).round();
-        let button_top = (subtitle_y + subtitle_bottom + gap).round();
-        let block = button_top + button_size;
-        let top = if draw {
-            ((stage_height - block - first_cap) / 2.).max(0.)
+        let bottom = if !draw {
+            // The working cube is already open below this card.
+            layout.card_y + card_height
+        } else if vertical {
+            let button = (width * 0.38).clamp(116., 184.).min(stage * 0.22).round();
+            let arrow = (stage * 0.28).clamp(140., 240.).round();
+            let space = ((stage - card_height - button - arrow) / 5.)
+                .clamp(10., 42.)
+                .round();
+            let height = card_height + space * 2. + arrow + button;
+            layout.card_y = ((stage - height) / 2.).round().max(12.);
+            layout.button_x = width / 2.;
+            layout.button_y = layout.card_y + height - button / 2.;
+            layout.button_size = button;
+            layout.arrow_x = width / 2.;
+            layout.arrow_y = layout.card_y + card_height + space + arrow / 2.;
+            layout.arrow_length = arrow;
+            layout.card_y + height
         } else {
-            (stage_height * 0.13).clamp(76., 158.)
-        }
-        .round();
-        let subtitle = top + subtitle_y;
-        let button_y = top + button_top;
-        // Local coordinates let each outline scale around the same center
-        // as its selectable text without rebuilding glyphs during scrolling.
-        let outlines = |font: &Paragraph, lines: &[&[Word]], size, width, leading| {
+            let button = (row * 0.18).min(stage * 0.58).round();
+            let y = (stage / 2.).max(card_height / 2. + 12.);
+            let space = row - card_width - button;
+            let arrow = (space * 0.87).min(stage).round();
+            layout.card_x = (width - row) / 2.;
+            layout.card_y = y - card_height / 2.;
+            layout.button_x = width - layout.card_x - button / 2.;
+            layout.button_y = y;
+            layout.button_size = button;
+            layout.arrow_x = layout.card_x + card_width + space / 2.;
+            layout.arrow_y = y;
+            layout.arrow_length = arrow;
+            y + 0.5 * card_height.max(button).max(arrow * 0.8)
+        };
+
+        let outlines = |font: &Paragraph, lines: &[&[Word]], size, leading| {
             let mut ink = Vec::new();
             if draw {
                 let mut baseline = font.ascent * size;
                 for words in lines {
-                    font.center_line(words, size, width, baseline, &mut ink);
+                    font.center_line(words, size, column, baseline, &mut ink);
                     baseline += leading;
                 }
             }
             ink
         };
         Self {
-            title_size,
-            title_width,
-            title_height: title_line * title_lines.len() as f64,
-            subtitle_size,
-            subtitle_height: subtitle_line * subtitle_lines.len() as f64,
-            top,
-            subtitle,
-            button_size,
-            button_y,
-            bottom: button_y + button_size,
-            title_ink: outlines(heading, &title_lines, title_size, title_width, title_line),
-            subtitle_ink: outlines(
-                subhead,
-                &subtitle_lines,
-                subtitle_size,
-                column,
-                subtitle_line,
-            ),
+            layout,
+            bottom,
+            title_ink: outlines(heading, &title_lines, title_size, title_line),
+            subtitle_ink: outlines(subhead, &subtitle_lines, subtitle_size, subtitle_line),
         }
     }
 }
@@ -188,35 +199,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_closed_panel_centers_the_copy_and_button() {
-        for (width, height) in [(1440., 818.), (720., 320.), (390., 762.), (320., 640.)] {
-            let print = Print::layout(width, height, true);
+    fn marquee_fits_between_card_and_cap_on_the_fold_axis() {
+        for (width, height, vertical) in [
+            (1800., 988., false),
+            (1280., 718., false),
+            (720., 320., false),
+            (768., 942., true),
+            (390., 762., true),
+            (320., 640., true),
+        ] {
+            let print = Print::layout(width, height, vertical, true);
             assert!(!print.title_ink.is_empty() && !print.subtitle_ink.is_empty());
-            let title = &PRINT[0];
-            let lines = title.wrap(print.title_width / print.title_size);
-            assert_eq!(lines.last().unwrap().len(), 2);
-            let first_cap = print.top + (title.ascent - title.cap_height) * print.title_size;
-            assert!((first_cap - (height - print.bottom)).abs() <= 1.);
-            let subtitle = &PRINT[1];
-            let column = width
-                - if width < 900. {
-                    48.
-                } else {
-                    2. * (width * 0.06).round()
-                };
-            let sublines = subtitle.wrap(column / print.subtitle_size);
-            let bottom = |y: f64, font: &Paragraph, size: f64, lines: &[&[Word]]| {
-                y + (lines.len() - 1) as f64 * (font.line * size).round()
-                    + font.last_line_bottom(lines.last().unwrap(), size)
-            };
-            let above = print.subtitle
-                + (subtitle.ascent - subtitle.cap_height) * print.subtitle_size
-                - bottom(print.top, title, print.title_size, &lines);
-            let below =
-                print.button_y - bottom(print.subtitle, subtitle, print.subtitle_size, &sublines);
-            assert!(above > 0. && (above - below).abs() <= 1.);
-            assert!(print.bottom < height);
-            assert!(print.button_size > 0. && print.bottom == print.button_y + print.button_size);
+            let p = print.layout;
+            assert_eq!(
+                PRINT[0].wrap(p.column / p.title_size).last().unwrap().len(),
+                2
+            );
+            assert!(p.title_y > 0. && p.title_y + p.title_height <= p.subtitle_y);
+            assert!(p.subtitle_y + p.subtitle_height < p.card_height);
+            assert!(p.card_x >= 0. && p.card_y >= 0. && print.bottom < height);
+            let radius = p.button_size / 2.;
+            let half = p.arrow_length / 2.;
+            if vertical {
+                assert_eq!(p.button_x, width / 2.);
+                assert_eq!(p.arrow_x, p.button_x);
+                assert!(p.card_y + p.card_height < p.arrow_y - half);
+                assert!(p.arrow_y + half < p.button_y - radius);
+                assert!((height - print.bottom - p.card_y).abs() <= 1.);
+            } else {
+                assert_eq!(p.button_y, height / 2.);
+                assert_eq!(p.arrow_y, p.button_y);
+                assert!(p.card_x + p.card_width < p.arrow_x - half);
+                assert!(p.arrow_x + half < p.button_x - radius);
+                assert!((width - p.button_x - radius - p.card_x).abs() < 1.);
+            }
         }
     }
 }

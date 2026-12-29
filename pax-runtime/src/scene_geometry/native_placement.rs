@@ -37,6 +37,24 @@ impl Default for PlacementDependency {
 impl Interpolatable for PlacementDependency {}
 
 impl ExpandedNode {
+    // Converts computed world opacity into the relative opacity expected by native hosts.
+    #[doc(hidden)]
+    pub fn native_surface_opacity(&self, context: &RuntimeContext) -> f64 {
+        let opacity = self.computed_opacity.get().clamp(0.0, 1.0);
+        let Some(parent_frame_id) = self.parent_frame.get() else {
+            return opacity;
+        };
+        let Some(parent_frame) = context.get_expanded_node_by_eid(parent_frame_id) else {
+            return opacity;
+        };
+        let parent_opacity = parent_frame.computed_opacity.get().clamp(0.0, 1.0);
+        if parent_opacity <= f64::EPSILON {
+            0.0
+        } else {
+            (opacity / parent_opacity).clamp(0.0, 1.0)
+        }
+    }
+
     pub(crate) fn native_placement_owner(&self) -> Option<u32> {
         self.native_local_placement.get().owner
     }

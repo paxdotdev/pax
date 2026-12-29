@@ -166,7 +166,12 @@ export class RenderLayerManager {
             return;
         }
 
-        let maskValue = `url(#${nativeMaskId(id)})`;
+        // The retained SVG definition was updated above. Moving a cutout
+        // should not detach the mask from a live backdrop-filter layer.
+        const maskValue = `url("#${nativeMaskId(id)}")`;
+        if (!rasterFallback && element.style.maskImage === maskValue
+            && element.classList.contains(MASKED_NATIVE_LEAF_CLASS)) return;
+
         element.classList.add(MASKED_NATIVE_LEAF_CLASS);
         if (rasterFallback) {
             let image = this.maskImages.get(element);
@@ -1202,11 +1207,13 @@ export function requiresWebkitSvgReferenceFallback() {
     let iOSWebKit =
         /iPad|iPhone|iPod/i.test(userAgent)
         || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1);
-    let safariWebKit =
-        /Safari/i.test(userAgent)
+    // A macOS WKWebView may omit the Safari product token. SVG reference
+    // masks there also fail to cut out the foreground of a backdrop filter.
+    let desktopWebKit =
+        /Safari|Macintosh/i.test(userAgent)
         && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS|Android/i.test(userAgent);
     return /AppleWebKit/i.test(userAgent)
-        && (iOSWebKit || safariWebKit);
+        && (iOSWebKit || desktopWebKit);
 }
 
 function prefersWebkitMaskProperties() {

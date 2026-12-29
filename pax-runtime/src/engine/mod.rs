@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use pax_message::NativeMessage;
 use pax_runtime_api::{
-    borrow, pax_value::PaxAny, use_RefCell, Accel, Event, Focus, Gyro, SelectStart, TargetInfo,
-    Variable, Viewport, Window, OS,
+    pax_value::PaxAny, use_RefCell, Accel, Event, Focus, Gyro, SelectStart, TargetInfo, Variable,
+    Viewport, Window, OS,
 };
 
 use crate::api::{KeyDown, KeyPress, KeyUp, NodeContext, RenderContext};
@@ -352,7 +352,11 @@ fn viewport_bool_property(
 }
 
 #[cfg(feature = "designtime")]
-use {crate::InstanceNode, pax_designtime::DesigntimeManager, pax_runtime_api::borrow_mut};
+use {
+    crate::InstanceNode,
+    pax_designtime::DesigntimeManager,
+    pax_runtime_api::{borrow, borrow_mut},
+};
 
 #[derive(Clone)]
 /// Engine-wide reactive globals exposed to every component frame.
@@ -1266,9 +1270,7 @@ impl PaxEngine {
             else {
                 return false;
             };
-            if node.occlusion.get().render_layer_id != layer
-                || borrow!(node.instance_node).base().flags().layer != crate::api::Layer::Canvas
-            {
+            if node.occlusion.get().render_layer_id != layer || !node.uses_canvas_layer() {
                 continue;
             }
             if !targeted_node_ids.contains(&dirty_node_id.to_u32()) {
@@ -1548,7 +1550,7 @@ impl PaxEngine {
             && ids.iter().any(|&id| {
                 self.runtime_context
                     .get_expanded_node_by_eid(ExpandedNodeIdentifier(id))
-                    .is_some_and(|node| node.shader_effect_bound.get())
+                    .is_some_and(|node| node.shader_effect_bound.get() || node.has_shader_backing())
             })
         {
             return false;

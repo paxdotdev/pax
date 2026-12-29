@@ -203,6 +203,8 @@ pub struct RuntimeContext {
     canvas_node_orders: RefCell<HashMap<usize, HashMap<u32, i32>>>,
     local_outlines: RefCell<crate::scene_geometry::local_outlines::LocalOutlines>,
     scene_geometry: RefCell<crate::scene_geometry::SceneGeometry>,
+    #[cfg(feature = "shaders")]
+    pub(crate) backdrop_margins: RefCell<crate::shader_effect::BackdropMargins>,
     #[cfg(feature = "3d")]
     pub(crate) mesh_assets: crate::mesh_assets::MeshAssets,
     #[cfg(feature = "3d")]
@@ -399,6 +401,8 @@ impl RuntimeContext {
             canvas_node_orders: Default::default(),
             local_outlines: Default::default(),
             scene_geometry: Default::default(),
+            #[cfg(feature = "shaders")]
+            backdrop_margins: Default::default(),
             #[cfg(feature = "3d")]
             mesh_assets: Default::default(),
             #[cfg(feature = "3d")]
@@ -492,6 +496,8 @@ impl RuntimeContext {
             canvas_node_orders: Default::default(),
             local_outlines: Default::default(),
             scene_geometry: Default::default(),
+            #[cfg(feature = "shaders")]
+            backdrop_margins: Default::default(),
             #[cfg(feature = "3d")]
             mesh_assets: Default::default(),
             #[cfg(feature = "3d")]
@@ -585,6 +591,8 @@ impl RuntimeContext {
             canvas_node_orders: Default::default(),
             local_outlines: Default::default(),
             scene_geometry: Default::default(),
+            #[cfg(feature = "shaders")]
+            backdrop_margins: Default::default(),
             #[cfg(feature = "3d")]
             mesh_assets: Default::default(),
             #[cfg(feature = "3d")]
@@ -680,7 +688,7 @@ impl RuntimeContext {
         self.refresh_scene_lighting_node(node);
         self.note_light_recipient(node, None);
         self.register_node_lifecycle_handlers(node);
-        if borrow!(node.instance_node).has_canvas_drawing() {
+        if node.has_canvas_drawing() {
             // Initial drawing belongs to mount, independent of whether lighting
             // happens to assign a retained mask to this primitive.
             self.mark_canvas_node_dirty(node.id);
@@ -706,6 +714,8 @@ impl RuntimeContext {
         }
         self.remove_wheel_region(node.id.to_u32());
         borrow_mut!(self.node_cache).remove_from_cache(node);
+        #[cfg(feature = "shaders")]
+        self.backdrop_margins.borrow_mut().update(id, None);
         // Render work belongs to a mounted instance. A stale ID otherwise makes
         // every filtered traversal fall back to the whole tree indefinitely.
         borrow_mut!(self.dirty_canvas_nodes).remove(&node.id);
@@ -1846,6 +1856,10 @@ impl RuntimeContext {
         layer: usize,
         regions: &[kurbo::Rect],
     ) -> Vec<u32> {
+        #[cfg(feature = "shaders")]
+        let expanded = self.backdrop_replay_regions(layer, regions);
+        #[cfg(feature = "shaders")]
+        let regions = expanded.as_deref().unwrap_or(regions);
         borrow_mut!(self.scene_geometry).query_exact(layer, regions, false)
     }
 
@@ -2220,7 +2234,7 @@ impl RuntimeContext {
             owner.changed_listener.invalidate();
             return false;
         }
-        let draws = borrow!(node.instance_node).has_canvas_drawing();
+        let draws = node.has_canvas_drawing();
         if draws {
             borrow_mut!(self.dirty_canvas_nodes).insert(id);
         }
@@ -2309,7 +2323,7 @@ impl RuntimeContext {
         for node in node_cache.eid_to_node.values() {
             if !node.is_render_source()
                 && node.occlusion.get().render_layer_id == layer
-                && borrow!(node.instance_node).has_canvas_drawing()
+                && node.has_canvas_drawing()
             {
                 dirty_nodes.insert(node.id);
             }
@@ -2541,8 +2555,7 @@ impl RuntimeContext {
                     // also paints only through its owning node.
                     if previous != mask
                         && node_cache.eid_to_node.get(&id).is_some_and(|node| {
-                            !node.is_render_source()
-                                && borrow!(node.instance_node).has_canvas_drawing()
+                            !node.is_render_source() && node.has_canvas_drawing()
                         })
                     {
                         self.set_canvas_dirty(layer);
@@ -3024,6 +3037,7 @@ impl RuntimeContext {
         if let Some(node) = self.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) {
             let instance = borrow!(node.instance_node);
             if instance.base().flags().layer != crate::api::Layer::DontCare
+                || node.has_shader_backing()
                 || instance.materializes_native_surface(&node)
             {
                 return;
@@ -3046,6 +3060,7 @@ impl RuntimeContext {
             }
             if let Some(node) = self.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) {
                 if borrow!(node.instance_node).base().flags().layer != crate::api::Layer::DontCare
+                    || node.has_shader_backing()
                     || borrow!(node.instance_node).materializes_native_surface(&node)
                     || self.viewport_dependency(id)
                 {
@@ -3186,8 +3201,7 @@ impl RuntimeContext {
         }
         // Detached mask sources reuse prepared geometry without entering visible
         // replay or native-compositing indexes.
-        prepared.is_canvas =
-            !node.is_render_source() && borrow!(node.instance_node).has_canvas_drawing();
+        prepared.is_canvas = !node.is_render_source() && node.has_canvas_drawing();
         prepared.is_native = !node.is_render_source()
             && (matches!(
                 borrow!(node.instance_node).base().flags().layer,
@@ -3335,7 +3349,13 @@ impl RuntimeContext {
         if let Some(ids) = update
             .regions
             .as_deref()
-            .and_then(|regions| self.canvas_nodes_intersecting(update.layer, regions))
+            .and_then(|regions| {
+                #[cfg(feature = "shaders")]
+                let expanded = self.backdrop_replay_regions(update.layer, regions);
+                #[cfg(feature = "shaders")]
+                let regions = expanded.as_deref().unwrap_or(regions);
+                self.canvas_nodes_intersecting(update.layer, regions)
+            })
         {
             self.mark_targeted_canvas_replay_nodes(update.layer, &ids);
         } else {
@@ -3352,9 +3372,7 @@ impl RuntimeContext {
             let Some(node) = node_cache.eid_to_node.get(&id) else {
                 continue;
             };
-            if node.occlusion.get().render_layer_id == layer
-                && borrow!(node.instance_node).has_canvas_drawing()
-            {
+            if node.occlusion.get().render_layer_id == layer && node.has_canvas_drawing() {
                 dirty_nodes.insert(id);
             }
         }
@@ -3385,7 +3403,7 @@ impl RuntimeContext {
         let node_cache = borrow!(self.node_cache);
         let dirty_nodes = &mut *borrow_mut!(self.dirty_canvas_nodes);
         for node in node_cache.eid_to_node.values() {
-            if !node.is_render_source() && borrow!(node.instance_node).has_canvas_drawing() {
+            if !node.is_render_source() && node.has_canvas_drawing() {
                 dirty_nodes.insert(node.id);
             }
         }
@@ -3817,6 +3835,15 @@ impl RuntimeContext {
 
     pub fn globals(&self) -> Globals {
         (**borrow!(self.globals)).clone()
+    }
+
+    // Feature-gated primitives can choose their renderer at mount without
+    // cloning the entire collection of reactive globals for each instance.
+    #[cfg(feature = "shaders")]
+    #[doc(hidden)]
+    pub fn gpu_target(&self) -> Option<pax_runtime_api::TargetInfo> {
+        let globals = borrow!(self.globals);
+        globals.renderer_is_gpu.then_some(globals.target)
     }
 
     pub(crate) fn shared_globals(&self) -> Rc<Globals> {

@@ -132,19 +132,26 @@ test('disposal cancels retained and pending work even when the DOM element is re
     assert.ok(requests.every(job => job.disposed));
 });
 
-function managerFixture(safari = true) {
+function managerFixture(userAgent = 'AppleWebKit Version/26 Safari/605') {
     const {requests, prepareNativeMaskRaster} = preparations();
     class Element {
         style = {}; dataset = {}; parentElement = null;
-        classList = {add() {}, remove() {}, contains: () => false};
+        classes = new Set();
+        classList = {
+            add: name => this.classes.add(name),
+            remove: name => this.classes.delete(name),
+            contains: name => this.classes.has(name),
+        };
         querySelectorAll() {return [];}
     }
     const maskModule = loadMasks({prepareNativeMaskRaster});
     const {RenderLayerManager} = load('render-layer-context', {
         HTMLElement: Element,
         queueMicrotask,
-        navigator: {userAgent: safari ? 'AppleWebKit Version/26 Safari/605' : 'AppleWebKit Chrome/140 Safari/537', platform: 'MacIntel'},
-        require: name => name === './prepared-mask-image' ? maskModule
+        navigator: {userAgent, platform: 'MacIntel'},
+        require: name => name === '../utils/constants'
+            ? {MASKED_NATIVE_LEAF_CLASS: 'masked-native-leaf', NATIVE_LEAF_CLASS: 'native-leaf'}
+            : name === './prepared-mask-image' ? maskModule
             : name === './native-mask-rasterizer' ? {NativeMaskRasterizer: class {
                 prepare = prepareNativeMaskRaster;
                 dispose() {}
@@ -316,10 +323,36 @@ for (const clear of ['delete', 'teardown']) {
     });
 }
 
-test('Chrome retains synchronous SVG fragment masks without bitmap work', () => {
-    const {manager, element, requests} = managerFixture(false);
+test('macOS WKWebView uses the WebKit mask fallback without a Safari token', () => {
+    const {manager, element, requests} = managerFixture(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)');
     manager.updateElementMask(element, 7, entries(), 100, 100);
-    assert.equal(element.style.maskImage, 'url(#pax-native-mask-7)');
+    assert.equal(requests.length, 1);
+    assert.equal(manager.maskImages.has(element), true);
+});
+
+test('Chrome retains synchronous SVG fragment masks without bitmap work', () => {
+    const {manager, element, requests} = managerFixture('Macintosh AppleWebKit Chrome/140 Safari/537');
+    const paths = [];
+    manager.effects.updateMask = (_id, items) => paths.push(items[0]?.path);
+    manager.updateElementMask(element, 7, entries(), 100, 100);
+    assert.equal(element.style.maskImage, 'url("#pax-native-mask-7")');
+
+    const writes = [];
+    element.style = new Proxy(element.style, {
+        set(style, name, value) {
+            writes.push(name);
+            return Reflect.set(style, name, value);
+        },
+    });
+    manager.updateElementMask(element, 7, entries('B'), 100, 100);
+    assert.deepEqual(paths, ['A', 'B']);
+    assert.deepEqual(writes, [], 'moving a cutout leaves its existing mask attached');
+
+    manager.updateElementMask(element, 7, [], 100, 100);
+    assert.equal(element.style.maskImage, '');
+    manager.updateElementMask(element, 8, entries('C'), 100, 100);
+    assert.equal(element.style.maskImage, 'url("#pax-native-mask-8")');
     assert.equal(requests.length, 0);
 });
 
@@ -760,7 +793,7 @@ test('host disposal cancels mask preparation before detaching its mount', async 
         uninstallPageScrollActivityListeners() {}, setDocumentPageScrollMode() {},
         invalidateSurfaceHostObservation() {},
     });
-    for (const name of ['canvases', 'admittedPlans', 'layerCanvasPlanCache', 'nodesLookup', 'nativeVideos', 'textStates',
+    for (const name of ['canvases', 'admittedPlans', 'layerCanvasPlanCache', 'nodesLookup', 'nativeVideos', 'compositorSurfaces', 'textStates',
         'pendingTextPresentation', 'scrollerHosts', 'scrollerMeasurementStates', 'presentationRecords',
         'pendingScrollerUpdates']) pool[name] = new Map();
     manager.updateElementMask(element, 9, entries(), 100, 100);

@@ -19,7 +19,7 @@ pub struct GaussianBlur {
     pub reference: Property<bool>,
 }
 
-const BLUR_PARAMETERS: &[ShaderParameter] = &[
+pub(crate) const BLUR_PARAMETERS: &[ShaderParameter] = &[
     ShaderParameter {
         name: "sigma",
         ty: T::Float,

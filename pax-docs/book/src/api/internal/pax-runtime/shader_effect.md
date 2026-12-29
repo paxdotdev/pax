@@ -1,8 +1,8 @@
 # shader_effect
-<!-- summary: Runtime support for GPU-only subtree filters. -->
+<!-- summary: Runtime support for GPU subtree filters and leaf backdrops. -->
 <!-- tags: api, pax-runtime -->
 
-Runtime support for GPU-only subtree filters.
+Runtime support for GPU subtree filters and leaf backdrops.
 Available with the opt-in `shaders` Cargo feature.
 
 ## Functions

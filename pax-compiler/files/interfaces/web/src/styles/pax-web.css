@@ -135,6 +135,16 @@
     left: 0;
 }
 
+/* Keep the fixed foreground and its lens composited as native scroll
+   panes underneath change their masks. Limit the transform hint to
+   flat backdrops and fixed scroll hosts, never projected text. */
+.pax-mount .native-leaf[data-pax-compositor] {
+    will-change: transform, backdrop-filter;
+}
+.pax-mount[data-viewport-height] > .native-overlay:has(> [data-pax-compositor]) > .scroller-container:not([data-page-scroll-delegated]) {
+    will-change: transform;
+}
+
 .pax-mount strong {
     font-weight: 500;
 }

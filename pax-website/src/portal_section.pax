@@ -87,7 +87,7 @@
                         }
                         <SelectionBox x=-5px y=-5px width={100% + 10px} height={100% + 10px} _raycastable=false/>
                     }
-                    // The pool responds to lights even at zero size. Mount it when the draw begins.
+                    // Mount the face only when the button starts drawing.
                     if self.body_ready {
                         <WaveAction width=100% height=100% face_radius={25.3 * self.button_draw} dark_face=false face_only={!self.button_ready}
                             button_label="GET NOTIFIED" button_style={

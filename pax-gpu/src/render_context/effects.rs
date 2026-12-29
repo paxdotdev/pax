@@ -3,6 +3,14 @@ use super::*;
 use crate::render_backend::capture::CaptureKey;
 use pax_runtime_api::{math::ProjectedPlane, ShaderEffect};
 
+// Backdrop inputs are a dependency of this flush, never an ownership transfer.
+// Their ordinary draws must still be visible outside the effect.
+#[derive(Default)]
+pub(super) struct EffectPlan {
+    pub(super) backdrops: HashMap<u32, Vec<u32>>,
+    pub(super) margins: HashMap<u32, f32>,
+}
+
 pub(super) struct EffectCapture {
     pub(super) effect: ShaderEffect,
     parameters: Vec<Vec<u8>>,
@@ -50,6 +58,7 @@ impl WgpuRenderer<'_> {
     }
 
     /// Start a GPU-only filter boundary. A true return requests an initial source replay.
+    /// Use an empty child list for a backdrop sampling the preceding canvas draws.
     /// Available with the opt-in `shaders` Cargo feature.
     pub fn begin_shader_effect(
         &mut self,
@@ -83,6 +92,10 @@ impl WgpuRenderer<'_> {
         scopes: &[OpacityScope],
         children: &[u32],
     ) -> bool {
+        assert!(
+            children.is_empty() || !effect.program.samples_backdrop(),
+            "a backdrop must be a leaf draw; paint foreground content as siblings"
+        );
         let parameters = effect
             .encode_parameters()
             .unwrap_or_else(|e| panic!("shader effect {}: {e}", effect.program.label));
@@ -173,7 +186,8 @@ impl WgpuRenderer<'_> {
                     }
                 }
                 _ => false,
-            };
+            }
+            && !self.has_backdrop_consumer(id);
         let mut shared_sources = old.is_some_and(|capture| capture.shared_sources);
         if old.is_none_or(|capture| capture.children != children)
             || children
@@ -491,10 +505,91 @@ impl WgpuRenderer<'_> {
             * std::f64::consts::SQRT_2) as f32
     }
 
-    pub(super) fn effect_margins(&self) -> HashMap<u32, f32> {
+    // Damage checks can run during replacement, before the new z or bounds have
+    // been installed. Keep off-tile changes in a backdrop's draw domain alive.
+    pub(super) fn has_backdrop_consumer(&self, id: u32) -> bool {
+        self.effect_captures.iter().any(|(&owner, capture)| {
+            owner != id
+                && capture.effect.program.samples_backdrop()
+                && self.effect_nodes.get(&owner) == self.effect_nodes.get(&id)
+        })
+    }
+
+    // Match draw_spatial_scene: a fixed overlay or transfer flight can be
+    // above an ordinary drawing even when its retained z index is smaller.
+    fn backdrop_order(&self) -> std::borrow::Cow<'_, [(i32, u32)]> {
+        #[cfg(feature = "3d")]
+        if self
+            .depth_planes
+            .values()
+            .any(|p| p.presentation_layer != 0)
+        {
+            let mut order = self.sorted_nodes.clone();
+            order.sort_unstable_by_key(|&(z, id)| {
+                let layer = self
+                    .depth_planes
+                    .get(&id)
+                    .map_or(0, |p| p.presentation_layer);
+                (layer, z, id)
+            });
+            return std::borrow::Cow::Owned(order);
+        }
+        std::borrow::Cow::Borrowed(&self.sorted_nodes)
+    }
+
+    pub(super) fn effect_plan(&self) -> EffectPlan {
+        let mut plan = EffectPlan::default();
+        let mut backdrop_order = None;
+        let mut consumers: HashMap<u32, Vec<(u32, f32)>> = HashMap::new();
+        for (&id, capture) in &self.effect_captures {
+            if !capture.effect.program.samples_backdrop() {
+                continue;
+            }
+            let domain = self.effect_nodes.get(&id);
+            let bounds = self.effect_output_bounds(id, self.effect_support(id));
+            // Overlapping lenses can form a long dependency chain. Earlier draws
+            // need only supply the part of this lens's sample rectangle outside
+            // the tile, not another full halo per lens.
+            let tile = self.viewport_bounds();
+            let overhang = (tile.min.x - bounds.min.x)
+                .max(tile.min.y - bounds.min.y)
+                .max(bounds.max.x - tile.max.x)
+                .max(bounds.max.y - tile.max.y)
+                .max(0.);
+            let mut inputs = Vec::new();
+            // A capture sees only the paint prefix in its own domain. Never include
+            // the effect itself, a private filter input or a detached mask source.
+            let order = backdrop_order.get_or_insert_with(|| self.backdrop_order());
+            for &(_, input) in order.iter().take_while(|(_, node)| *node != id) {
+                if self.source_nodes.contains_key(&input) || self.effect_nodes.get(&input) != domain
+                {
+                    continue;
+                }
+                if let Some(sibling) = self.effect_captures.get(&input) {
+                    // Nested outputs can grow beyond last frame's retained bounds.
+                    // Test those after their dependencies have rendered.
+                    let extent = self.effect_output_bounds(input, self.effect_support(input));
+                    if !boxes_intersect(&bounds, &extent)
+                        && !sibling
+                            .sampled_children()
+                            .iter()
+                            .any(|c| self.effect_captures.contains_key(c))
+                    {
+                        continue;
+                    }
+                    consumers.entry(input).or_default().push((id, overhang));
+                } else if !self.scene[&input].intersects_bounds(&bounds) {
+                    continue;
+                }
+                inputs.push(input);
+            }
+            plan.backdrops.insert(id, inputs);
+        }
+
         fn margin(
             renderer: &WgpuRenderer<'_>,
             id: u32,
+            consumers: &HashMap<u32, Vec<(u32, f32)>>,
             margins: &mut HashMap<u32, f32>,
             visiting: &mut HashSet<u32>,
         ) -> f32 {
@@ -504,25 +599,36 @@ impl WgpuRenderer<'_> {
             assert!(visiting.insert(id), "shader effect dependency cycle");
             // An inner effect must supply its parent's off-tile samples, but an
             // unrelated sibling must not alter this capture's coordinate domain.
-            let parent = renderer
+            let demand = renderer
                 .effect_nodes
                 .get(&id)
-                .map_or(0., |parent| margin(renderer, *parent, margins, visiting));
-            let value = parent + renderer.effect_support(id);
+                .into_iter()
+                .map(|&owner| (owner, f32::INFINITY))
+                .chain(consumers.get(&id).into_iter().flatten().copied())
+                .map(|(owner, limit)| {
+                    margin(renderer, owner, consumers, margins, visiting).min(limit)
+                })
+                .fold(0., f32::max);
+            let value = demand + renderer.effect_support(id);
             visiting.remove(&id);
             margins.insert(id, value);
             value
         }
-        let mut margins = HashMap::new();
         for id in self.effect_captures.keys() {
-            margin(self, *id, &mut margins, &mut HashSet::new());
+            margin(
+                self,
+                *id,
+                &consumers,
+                &mut plan.margins,
+                &mut HashSet::new(),
+            );
         }
         // One coarse texel of guard space, on the same physical grid on every tile.
         let guard = self.effect_guard();
-        for value in margins.values_mut() {
+        for value in plan.margins.values_mut() {
             *value += guard;
         }
-        margins
+        plan
     }
 
     fn effect_guard(&self) -> f32 {
@@ -609,12 +715,11 @@ impl WgpuRenderer<'_> {
         })
     }
 
-    pub(super) fn render_effects(&mut self) -> HashSet<CaptureKey> {
+    pub(super) fn render_effects(&mut self, plan: &EffectPlan) -> HashSet<CaptureKey> {
         let mut active = HashSet::new();
         if self.effect_captures.is_empty() {
             return active;
         }
-        let margins = self.effect_margins();
         let mut visited = HashSet::new();
         let ids: Vec<_> = self
             .effect_captures
@@ -623,7 +728,7 @@ impl WgpuRenderer<'_> {
             .filter(|id| !self.effect_nodes.contains_key(id))
             .collect();
         for id in ids {
-            self.render_effect(id, &mut visited, &mut active, &margins);
+            self.render_effect(id, &mut visited, &mut active, plan);
         }
         // An overflowing child can expose a shader without changing its recipe.
         // Recheck which effects consume the next light update after culling.
@@ -636,15 +741,19 @@ impl WgpuRenderer<'_> {
         id: u32,
         visited: &mut HashSet<u32>,
         active: &mut HashSet<CaptureKey>,
-        margins: &HashMap<u32, f32>,
+        plan: &EffectPlan,
     ) {
         if !visited.insert(id) {
             return;
         }
-        let children = self.effect_captures[&id].sampled_children().to_vec();
+        let children = plan
+            .backdrops
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| self.effect_captures[&id].sampled_children().to_vec());
         for child in &children {
             if self.effect_captures.contains_key(child) {
-                self.render_effect(*child, visited, active, margins);
+                self.render_effect(*child, visited, active, plan);
             }
         }
         let capture = &self.effect_captures[&id];
@@ -666,7 +775,7 @@ impl WgpuRenderer<'_> {
             .filter_map(|id| self.scene.get(id).map(|n| (n.z_index(), *id)))
             .collect();
         nodes.sort_unstable();
-        let nodes: Vec<_> = nodes.into_iter().map(|(_, id)| id).collect();
+        let mut nodes: Vec<_> = nodes.into_iter().map(|(_, id)| id).collect();
         let bounds = self.effect_output_bounds(id, self.effect_support(id));
         let root = !self.effect_nodes.contains_key(&id) && !self.source_nodes.contains_key(&id);
         let hidden = root && !capture.shared_sources && self.has_zero_opacity_scope(id);
@@ -684,7 +793,7 @@ impl WgpuRenderer<'_> {
                 return;
             }
         }
-        let margin = margins[&id];
+        let margin = plan.margins[&id];
         let (viewport, globals) = self
             .effect_sampling_domain(margin)
             .expect("shader effect sampling support exceeds GPU texture limits");
@@ -754,6 +863,30 @@ impl WgpuRenderer<'_> {
             max_x,
             max_y,
         };
+        if program.samples_backdrop() {
+            let region = Box2D::new(point(min_x, min_y), point(max_x, max_y));
+            nodes.retain(|id| self.scene[id].intersects_bounds(&region));
+        }
+        // A shared fade is applied when the effect and its siblings composite.
+        // Applying that prefix inside the sample as well would square the opacity.
+        let parent_scopes = if program.samples_backdrop() && self.opacity_scopes.contains_key(&id) {
+            let outer = &self.opacity_scopes[&id];
+            let relative = nodes
+                .iter()
+                .filter_map(|input| {
+                    let scopes = self.opacity_scopes.get(input)?;
+                    let shared = scopes
+                        .iter()
+                        .zip(outer)
+                        .take_while(|(a, b)| a.node_id == b.node_id)
+                        .count();
+                    (shared < scopes.len()).then(|| (*input, scopes[shared..].to_vec()))
+                })
+                .collect();
+            Some(std::mem::replace(&mut self.opacity_scopes, relative))
+        } else {
+            None
+        };
         let mut hash = DefaultHasher::new();
         bytemuck::bytes_of(&globals).hash(&mut hash);
         for v in [bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y] {
@@ -769,7 +902,7 @@ impl WgpuRenderer<'_> {
             }
         }
         active.insert(CaptureKey::EffectOutput(id));
-        if program.samples_subtree() {
+        if program.samples_subtree() || program.samples_backdrop() {
             let source_signature = hash.finish();
             let source_pixels = if self.work_observer.is_some() {
                 ((bounds.max_x - bounds.min_x) * dpr[0]).round() as u64
@@ -781,7 +914,7 @@ impl WgpuRenderer<'_> {
             active.insert(key);
             if !self.render_backend.capture_is_cached(key, source_signature) {
                 assert!(self.render_backend.begin_source_domain(margin));
-                self.ensure_vector_resources_for_immediate_scene();
+                self.ensure_vector_resources_for_nodes(&nodes);
                 // Keep the aligned sampling rectangle, but render its source into
                 // bounded attachments instead of clearing the entire padded tile.
                 assert!(self.render_backend.begin_bounded_capture(bounds));
@@ -801,6 +934,9 @@ impl WgpuRenderer<'_> {
                 self.resource_churn_stats.effect_source_cache_hits += 1;
                 self.observe_work(Some(id), "effect source reuse", 1, source_pixels);
             }
+        }
+        if let Some(scopes) = parent_scopes {
+            self.opacity_scopes = scopes;
         }
         let capture = self.effect_captures.get_mut(&id).unwrap();
         let effect = &capture.effect;

@@ -40,14 +40,10 @@ async function scrollToCube(page, prompt, animated, mobile, deviceMedia) {
         // scroller hides the native button until the sheet enters view.
         if (mobile) await page.evaluate(() => scrollTo(0, innerHeight * 0.8));
         await button.waitFor();
-        const heading = await intro.boundingBox();
-        const cap = await button.boundingBox();
-        const offset = await page.evaluate(() => scrollY);
         // On short phones the minimum sheet height can put the charge strip
         // below the viewport even when the button is centered. Frame the seam.
-        const stop = mobile
-            ? await button.evaluate(e => Math.round(scrollY + e.closest('.scroller-container').getBoundingClientRect().bottom - innerHeight))
-            : Math.round(offset + (heading.y + cap.y + cap.height - height - 82) / 2);
+        const stop = await button.evaluate(e =>
+            Math.round(scrollY + e.closest('.scroller-container').getBoundingClientRect().bottom - innerHeight));
         await page.evaluate(y => scrollTo(0, y), stop);
         await page.waitForTimeout(500);
         assert(await button.isVisible(), 'scrolling into the section leaves the introduction in place');
@@ -57,8 +53,17 @@ async function scrollToCube(page, prompt, animated, mobile, deviceMedia) {
         });
         const {x, y, width, height: diameter} = await button.boundingBox();
         const cx = x + width / 2, cy = y + diameter / 2;
-        assert(Math.abs(cx - page.viewportSize().width / 2) < 2, 'the button is centered');
-        if (!mobile) await selectTitle(page, intro);
+        const heading = await intro.boundingBox();
+        const subtitle = await page.locator('.native-leaf:not(.scroller-container)')
+            .filter({hasText: /^Designed as a companion to Rust/}).first().boundingBox();
+        if (mobile) {
+            assert(Math.abs(cx - page.viewportSize().width / 2) < 2, 'the button is centered below the card');
+            assert(y > subtitle.y + subtitle.height + 120, 'room for the downward marquee');
+        } else {
+            assert(x > heading.x + heading.width + 160, 'room for the rightward marquee');
+            assert(cy > heading.y && cy < subtitle.y, 'the cap and card share a row');
+            await selectTitle(page, intro);
+        }
         // Sample a charge site away from the moving plunger.
         const edge = mobile
             ? {x: Math.round(page.viewportSize().width * 0.67) - 20, y: height - 40, width: 40, height: 32}

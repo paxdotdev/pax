@@ -335,6 +335,18 @@ other controls, including amplitude, surface-only, and shared phase controls.
 See [CloudGlass](shaders-gpu-effects.md#cloudglass) for the cloud surface.
 CPU rendering retains the face paint without its lighting.
 
+For a tinted [Liquid Glass](compositing-effects.md#apple-liquid-glass) tab,
+set `source_tab_glass_tint=rgba(246,250,255,248)` on `ExampleHost`,
+`ExampleSourceViewer` or `ExampleSourceToggle`. With `pax-kit/shaders` and a
+GPU renderer, the clear glass replaces the rim and textures. Supply
+`source_tab_fill` to paint a backing under the lens, or leave it unset
+to let the preview show through.
+The pointed edge clips the lens. On Web it samples earlier artwork on the
+same canvas. The native button keeps its label and keyboard behavior.
+Choose a tint with enough contrast for the black label in dark chrome or
+the white label in light chrome. CPU and shader-free builds use the
+painted tab. Omit the tint to keep the existing tab style.
+
 To show source full-screen, place `ExampleSourceViewer` above and outside the
 page's Scroller. On the web its solid code background moves with the native
 text so the page underneath stays covered as the viewer slides into place.
