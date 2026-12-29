@@ -17,9 +17,10 @@ see the three-line composition.
 ## How the drawing works
 
 [Confluence](src/confluence.pax) accepts a normalized `progress` value and
-owns no clock. The study plays it once. The homepage binds the same input
-to scrolling. Either caller can jump or reverse without replaying previous
-frames. At zero progress, the shader draws a transparent 1 × 1 logical
+owns no clock. The study lets you play or scrub the drawing. The homepage
+plays it once when the gallery reaches the middle of the reading area and
+resets it after the entire section leaves the viewport. Both callers can
+seek to any frame. At zero progress, the shader draws a transparent 1 × 1 logical
 pixel area inside the full artboard. This keeps the pass available without
 reserving a full-size mask for blank paper. Any positive progress draws
 at the artboard’s full resolution.

@@ -24,7 +24,6 @@ pub struct HomePage {
     pub hero_span: Property<f64>,
     pub authoring_span: Property<f64>,
     pub runtime_span: Property<f64>,
-    pub gallery_offset: Property<f64>,
     pub hero_source_open: Property<bool>,
     pub hero_source_expanded: Property<bool>,
     pub source_overlay_open: Property<bool>,
@@ -83,13 +82,11 @@ impl HomePage {
         ctx.declare_projected_height("letter_row", crate::open_source_section::HEIGHT_SOURCE)
             .expect("letter row projects the card that measures the copy");
         let viewport = ctx.bounds_self.clone();
-        let scroll = self.scroll_y.local();
         let hero = self.hero_height.local();
         let runtime = self.runtime_height.local();
         let authoring = self.authoring_height.local();
         let deps = [
             viewport.untyped(),
-            scroll.untyped(),
             hero.untyped(),
             runtime.untyped(),
             authoring.untyped(),
@@ -97,10 +94,8 @@ impl HomePage {
         let hero_span = self.hero_span.local();
         let authoring_span = self.authoring_span.local();
         let runtime_span = self.runtime_span.local();
-        let gallery_offset = self.gallery_offset.local();
         let update_story = move || {
             let story = crate::scroll_story::OpeningStory::sample(
-                scroll.get(),
                 viewport.get(),
                 hero.get(),
                 authoring.get(),
@@ -109,7 +104,6 @@ impl HomePage {
             hero_span.set_if_neq(story.hero_span);
             authoring_span.set_if_neq(story.authoring_span);
             runtime_span.set_if_neq(story.runtime_span);
-            gallery_offset.set_if_neq(story.gallery_offset);
         };
         update_story();
         ctx.subscribe(&deps, update_story);

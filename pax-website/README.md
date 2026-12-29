@@ -538,7 +538,8 @@ policy. Native chassis retain their own scheduling; cross-platform integration
 qualification is separate from this website's web smoke tests.
 
 **Meet your Creative Toolkit** uses the [Confluence watercolor study](../examples/fixtures/watercolor/README.md).
-On WGPU, the heading follows the page scroll in both directions. Pigment
+On WGPU, the 900 ms reveal starts when the gallery reaches the midpoint
+of the [reading area](src/reading_area.rs) from either direction. Pigment
 travels from upper left to lower right and the first pen strokes start while
 the outer washes are still spreading. The lettering reveals the theme's
 background through the paint. The top gap matches the left edge of the
@@ -551,19 +552,15 @@ pixel pass at zero progress. Their first visible pigment uses the full
 artboard resolution. The heading and card layout stay in place as the
 paint changes size.
 
-A second wash follows the scroll behind the cards, brightens below them
-and runs to the section edge. Only the title captures the lettering mask.
-The trailing wash uses solid shader inputs so WebGPU can skip allocating
-and drawing an empty mask on each tile. During a slow descent, the title
-wash starts when its top reaches 70% of the viewport height and the trailing
-wash starts at 74%. The title eases into the first bloom. A quick flick
-can start the pen up to 18% of a viewport early. While visible, each wash
-takes at least 600 ms for a full sweep in either direction. Once the entire
-sheet leaves the viewport, it settles to its scroll position. Returning to
-the sheet starts from that position without replaying the missed strokes.
-The trailing wash finishes when the bottom of the section reaches 45%
-of the viewport height. Reduced motion shows the finished
-artwork immediately. Card backgrounds are 80% opaque in both themes.
+Half a second into the reveal, a second wash spreads behind the cards
+over four seconds. It brightens below the rail and runs to the section
+edge. Both washes continue when scrolling stops or reverses. Once the
+whole section leaves the viewport, the next visit from either direction
+starts a fresh reveal. Reduced motion shows the finished artwork immediately.
+
+Only the title captures the lettering mask. The trailing wash uses solid
+shader inputs so WebGPU can skip allocating and drawing an empty mask
+on each tile. The cards use [tinted glass](src/feature_gallery/marquee.pax).
 The 8px gap between cards matches the inset of each opaque illustration
 frame. Its 7px top corners share centers with the card’s 15px corners.
 The native heading remains available for selection and reader text, and
@@ -1695,8 +1692,7 @@ CLI/AI snippet anchors the timing of the staggered lines. The buttons
 and snippet stay at full opacity, and the logo moves into the navigation
 on its own timeline.
 
-The hero and both watercolor washes use the same
-[90 ms display filter](src/scroll_story.rs). Native scroll offsets, layout
+The hero uses a [90 ms display filter](src/scroll_story.rs). Native scroll offsets, layout
 and trigger thresholds stay exact. The hero limits a full return to
 at least 400 ms. Fine outward steps remain direct and a coarse wheel notch
 moves the first 20 playhead units immediately. Offscreen departures settle
@@ -1704,8 +1700,8 @@ immediately. Reduced motion leaves the foreground at rest.
 
 The language introduction and “One codebase, many devices” keep their
 text at full size and opacity even at the viewport edges. The device
-carousel and fish still use the [visible reading area](src/reading_area.rs)
-to trigger their own animations.
+carousel, gallery watercolor and fish use the
+[visible reading area](src/reading_area.rs) to trigger their animations.
 
 ## Free and open source / kinetic acrostic
 

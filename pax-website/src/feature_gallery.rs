@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 
-use crate::scroll_story::{follow_scroll, ScrollTarget, FULL_TRAVEL_MS};
+use crate::reading_area::ReadingArea;
 use crate::section_layout::SECTION_EDGE_PX;
 use crate::SiteTheme;
 use pax_kit::math::Point2;
@@ -548,14 +548,15 @@ fn normalize_loop_scroll(scroll_x: f64, content_width: f64) -> f64 {
 
 pub(crate) const HEIGHT_SOURCE: &str = "gallery_content";
 
-/// The scroll-driven title and feature carousel on the Pax home page.
+/// The watercolor title and feature carousel on the Pax home page.
 #[pax]
 #[has_helpers]
 #[file("feature_gallery.pax")]
 #[custom(Default)]
 pub struct FeatureGallery {
     pub light_mode: Property<bool>,
-    pub scroll_offset: Property<f64>,
+    #[pax(rust)]
+    in_view: LocalProperty<bool>,
     pub artwork: Property<bool>,
     pub art_top: Property<f64>,
     pub _vertical_padding: Property<f64>,
@@ -579,7 +580,7 @@ impl Default for FeatureGallery {
     fn default() -> Self {
         Self {
             light_mode: Property::new(false),
-            scroll_offset: Property::new(0.),
+            in_view: LocalProperty::new(false),
             artwork: Property::new(false),
             art_top: Property::new(0.),
             _vertical_padding: Property::new(2. * SECTION_EDGE_PX),
@@ -649,67 +650,10 @@ impl GalleryLayout {
     }
 }
 
-const LETTERING_TRAVEL: f64 = 0.70;
-const MAX_TITLE_LEAD: f64 = 0.18;
-
-fn wash_timing(
-    offset: f64,
-    viewport: f64,
-    height: f64,
-    top: f64,
-    title: f64,
-    lead: f64,
-) -> (f64, f64, f64) {
-    let viewport = viewport.max(1.0);
-    let start = top + title;
-    let length = (height - start).max(0.0);
-    // Let each blank canvas enter the viewport before the pigment spreads.
-    // Finish the lettering at the top and the last pools at 45% of the viewport.
-    let travel = viewport * LETTERING_TRAVEL;
-    let t = ((offset + travel + lead - top) / travel).clamp(0., 1.);
-    // The shader's bloom radius grows like sqrt(t). Ease into it without
-    // delaying the first drop or letting the pen outrun its pigment.
-    let lettering = t * (0.5 + 0.5 * t);
-    let tail = (offset + viewport * 0.74 - start) / (length + viewport * (0.74 - 0.45));
-    (length, lettering, tail.clamp(0., 1.))
-}
-
-// A flick can carry the heading through the screen in less than one
-// drawing cycle. Start the pen early by the extra distance travelled
-// during a sweep. A layout change alone must never start the wash.
-#[derive(Default)]
-struct TitleApproach {
-    last: Option<(f64, u64)>,
-    lead: f64,
-}
-
-impl TitleApproach {
-    fn sample(&mut self, y: f64, now: u64, viewport: f64) -> f64 {
-        let Some((previous, at)) = self.last else {
-            self.last = Some((y, now));
-            return 0.;
-        };
-        let delta = y - previous;
-        // The subscription also fires for layout changes. Restarting the
-        // interval there would turn the next slow step into a fast flick.
-        if delta != 0. {
-            self.last = Some((y, now));
-        }
-        if delta < 0. {
-            self.lead = 0.;
-        } else if delta > 0. {
-            // Easing out of a fling must not erase already revealed lettering.
-            self.lead -= delta;
-            if now > at {
-                let travel = delta * FULL_TRAVEL_MS as f64 / (now - at) as f64;
-                self.lead = self.lead.max(travel - viewport * LETTERING_TRAVEL);
-            }
-        }
-        // A single large wheel event must not spend the sweep offscreen.
-        self.lead = self.lead.clamp(0., MAX_TITLE_LEAD * viewport.max(0.));
-        self.lead
-    }
-}
+// The first deposits behind the cards overlap the last few strokes of the pen.
+const TITLE_MS: u64 = 900;
+const RUNOFF_START_MS: u64 = 500;
+const RUNOFF_MS: u64 = 4000;
 
 #[helpers]
 impl FeatureGallery {
@@ -770,6 +714,7 @@ impl FeatureGallery {
         let art = self.art_height.local();
         let title = self.title_height.local();
         let rail = self.rail_height.local();
+        let tail = self.tail_height.local();
         let width = self.card_width_px.local();
         let layout = move || {
             let narrow = compact.get();
@@ -780,6 +725,7 @@ impl FeatureGallery {
             art.set_if_neq(layout.art);
             title.set_if_neq(layout.title);
             rail.set_if_neq(layout.rail);
+            tail.set_if_neq((bounds.get().1 - layout.origin - layout.title).max(0.));
             width.set_if_neq(if narrow {
                 COMPACT_CARD_WIDTH_PX
             } else {
@@ -789,68 +735,55 @@ impl FeatureGallery {
         layout();
         ctx.subscribe(&deps, layout);
 
-        let bounds = ctx.bounds_self.clone();
-        let viewport = ctx.viewport.clone();
-        let offset = self.scroll_offset.local();
-        let title = self.title_height.local();
-        let top = self.art_top.local();
-        let art_height = self.art_height.local();
-        let deps = [
-            offset.untyped(),
-            viewport.untyped(),
-            bounds.untyped(),
-            title.untyped(),
-            top.untyped(),
-            art_height.untyped(),
-        ];
-        let tail_height = self.tail_height.local();
-        let reduced = self.reduced_motion.local();
-        let artwork = self.artwork.local();
-        let animate = LocalProperty::computed_with_cutoff(
-            move || artwork.get() && !reduced.get(),
-            &[self.artwork.untyped(), self.reduced_motion.untyped()],
-            PartialEq::eq,
-        );
-        let title_target = LocalProperty::new(ScrollTarget::default());
-        let tail_target = LocalProperty::new(ScrollTarget::default());
-        self.title_progress.replace_with(follow_scroll(
-            ctx.elapsed_millis.clone(),
-            title_target.clone(),
-            animate.clone(),
-            "watercolor title",
-        ));
-        self.tail_progress.replace_with(follow_scroll(
-            ctx.elapsed_millis.clone(),
-            tail_target.clone(),
-            animate,
-            "watercolor tail",
-        ));
-        let clock = ctx.elapsed_millis.clone();
-        let scroll = self.outer_scroll_y.local();
-        let approach = std::cell::RefCell::new(TitleApproach::default());
-        let update = move || {
-            let lead =
-                approach
-                    .borrow_mut()
-                    .sample(scroll.get(), clock.get(), viewport.get().height);
-            let (length, pen, tail) = wash_timing(
-                offset.get(),
-                viewport.get().height,
-                bounds.get().1,
-                top.get(),
-                title.get(),
-                lead,
-            );
-            tail_height.set_if_neq(length);
-            let sheet = |progress: f64, start: f64, end: f64| ScrollTarget {
-                progress,
-                visible: offset.get() < end && offset.get() + viewport.get().height > start,
-            };
-            title_target.set_if_neq(sheet(pen, top.get(), top.get() + art_height.get()));
-            tail_target.set_if_neq(sheet(tail, top.get() + title.get(), bounds.get().1));
+        self.bind_watercolor(ctx);
+    }
+
+    pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        // Observe the entire stationary section. A turn back from the rail or
+        // a transient zero-size layout must not erase the heading.
+        let sample = event.current;
+        if sample.bounds.height() <= 0. || sample.bounds.width() <= 0. {
+            return;
+        }
+        let Some(visible) = sample.viewport_intersection else {
+            self.in_view.set_if_neq(false);
+            return;
         };
-        update();
-        ctx.subscribe(&deps, update);
+        if !self.in_view.get() {
+            // A glimpse below the device section should leave the paper blank.
+            let area = ReadingArea::from_context(ctx);
+            let midpoint = (area.top + area.bottom) * 0.5;
+            if area.height() > 0. && visible.y0 <= midpoint && visible.y1 >= midpoint {
+                self.in_view.set(true);
+            }
+        }
+    }
+
+    fn bind_watercolor(&self, ctx: &NodeContext) {
+        let visible = self.in_view.clone();
+        let artwork = self.artwork.local();
+        let reduced = self.reduced_motion.local();
+        let deps = [visible.untyped(), artwork.untyped(), reduced.untyped()];
+        let playback = LocalProperty::computed(
+            move || (visible.get() && artwork.get(), reduced.get()),
+            &deps,
+        );
+        let title = self.title_progress.local();
+        let tail = self.tail_progress.local();
+        ctx.watch(&playback, move |previous, (active, still)| {
+            if !active || still {
+                let progress = if still { 1. } else { 0. };
+                for sheet in [&title, &tail] {
+                    sheet.cancel_transitions();
+                    sheet.set_if_neq(progress);
+                }
+            } else if previous != Some((true, true)) {
+                // If motion is enabled mid-visit, leave the finished art in place.
+                title.ease_to(1., Duration::ms(TITLE_MS), EasingCurve::Linear);
+                tail.ease_to(0., Duration::ms(RUNOFF_START_MS), EasingCurve::Linear);
+                tail.ease_to_later(1., Duration::ms(RUNOFF_MS), EasingCurve::Linear);
+            }
+        });
     }
 
     pub fn handle_pre_render(&mut self, ctx: &NodeContext) {
@@ -1062,62 +995,73 @@ mod tests {
     }
 
     #[test]
-    fn gallery_pen_uses_scroll_time_not_layout_notifications() {
-        let mut title = TitleApproach::default();
-        assert_eq!(title.sample(0., 0, 800.), 0.);
-        assert_eq!(title.sample(80., 100, 800.), 0.);
-        assert_eq!(title.sample(80., 199, 800.), 0.);
-        assert_eq!(title.sample(160., 200, 800.), 0.);
-        assert_eq!(title.sample(600., 216, 800.), 144.);
-        assert_eq!(title.sample(600., 217, 400.), 72.);
-        assert_eq!(title.sample(500., 217, 400.), 0.);
+    fn watercolor_plays_at_rest_and_rearms_only_after_a_full_exit() {
+        use crate::scroll_story::{proximity_at, with_scroll_context};
+        with_scroll_context(|ctx, settle| {
+            let mut gallery = FeatureGallery::default();
+            gallery.artwork.set(true);
+            gallery.bind_watercolor(ctx);
+            let pen = gallery.title_progress.local();
+            let wash = gallery.tail_progress.local();
+            let sample = |ms| {
+                ctx.elapsed_millis.set(ms);
+                settle();
+                (pen.get(), wash.get())
+            };
+            let area = ReadingArea::from_context(ctx);
+            let midpoint = (area.top + area.bottom) * 0.5;
+            let height = 1120.;
+            gallery.visibility(ctx, proximity_at(area.bottom - 1., height));
+            assert_eq!(sample(0), (0., 0.));
+            gallery.visibility(ctx, proximity_at(midpoint + 1., height));
+            assert_eq!(sample(1000), (0., 0.));
+            gallery.visibility(ctx, proximity_at(midpoint, height));
+            settle();
+            let (title, tail) = sample(1400);
+            assert!(title > 0. && title < 1.);
+            assert_eq!(tail, 0.);
+            gallery.visibility(ctx, proximity_at(-600., height));
+            gallery.visibility(ctx, proximity_at(25., height));
+            gallery.visibility(ctx, proximity_at(0., 0.));
+            let (title, tail) = sample(2000);
+            assert_eq!(title, 1.);
+            assert!(tail > 0. && tail < 0.25);
+            gallery.visibility(ctx, proximity_at(1. - height, height));
+            assert_eq!(sample(6000), (1., 1.));
+            gallery.visibility(ctx, proximity_at(-height, height));
+            settle();
+            gallery.visibility(ctx, proximity_at(midpoint - height - 1., height));
+            assert_eq!(sample(9000), (0., 0.));
+            gallery.visibility(ctx, proximity_at(midpoint - height, height));
+            settle();
+            let (title, tail) = sample(9250);
+            assert!(title > 0. && title < 1.);
+            assert_eq!(tail, 0.);
+            gallery.visibility(ctx, proximity_at(841., height));
+            settle();
+            assert_eq!(sample(15000), (0., 0.), "exit cancels the queued wash");
+        });
     }
 
     #[test]
-    fn gallery_pen_only_leads_a_fast_descent_and_resets_on_return() {
-        let mut title = TitleApproach::default();
-        let mut sample =
-            |y, t, offset| wash_timing(offset, 800., 1200., 0., 400., title.sample(y, t, 800.)).1;
-        assert_eq!(sample(0., 0, -1200.), 0.);
-        assert_eq!(sample(0., 20, -900.), 0.);
-        assert_eq!(sample(120., 40, -840.), 0., "no pigment offscreen");
-        let fast = sample(360., 60, -600.);
-        assert!(fast > 0. && fast < 0.2);
-        assert_eq!(sample(363., 76, -597.), fast);
-        assert_eq!(
-            sample(830., 96, -130.),
-            1.,
-            "finish a brisk entry above the rail"
-        );
-        assert_eq!(sample(90., 128, -870.), 0.);
-        assert_eq!(
-            sample(400., 600, -560.),
-            wash_timing(-560., 800., 1200., 0., 400., 0.).1
-        );
-    }
-
-    #[test]
-    fn wash_follows_the_rail_to_the_section_edge() {
-        for (top, title, rail, viewport) in [
-            (-22., 454., DESKTOP_RAIL_HEIGHT, 900.),
-            (-11., 442., COMPACT_RAIL_HEIGHT, 844.),
-        ] {
-            let height = top + title + rail + TITLE_GAP + SECTION_EDGE_PX;
-            let sample = |offset| wash_timing(offset, viewport, height, top, title, 0.);
-            let (length, pen, tail) = sample(top - 0.70 * viewport);
-            assert!((length - (rail + TITLE_GAP + SECTION_EDGE_PX)).abs() < 1e-6);
-            assert!(pen.abs() < 1e-6 && tail == 0.);
-            assert!(sample(top - 0.69 * viewport).1 > 0.);
-            assert!((sample(top - 0.35 * viewport).1 - 0.375).abs() < 1e-6);
-            assert_eq!(sample(top + title - 0.75 * viewport).2, 0.);
-            assert!(sample(top + title - 0.73 * viewport).2 > 0.);
-            let mid = sample(top);
-            assert_eq!(mid.1, 1.);
-            assert!(mid.2 > 0. && mid.2 < sample(top + 200.).2);
-            assert!(sample(height - viewport * 0.60).2 < 1.);
-            assert_eq!(sample(height - viewport * 0.44).2, 1.);
-            assert_eq!(sample(top), mid);
-        }
+    fn reduced_motion_finishes_both_sheets_without_a_replay() {
+        use crate::scroll_story::{proximity_at, with_scroll_context};
+        with_scroll_context(|ctx, settle| {
+            let mut gallery = FeatureGallery::default();
+            gallery.artwork.set(true);
+            gallery.bind_watercolor(ctx);
+            gallery.visibility(ctx, proximity_at(100., 1100.));
+            settle();
+            ctx.elapsed_millis.set(200);
+            gallery.reduced_motion.set(true);
+            settle();
+            assert_eq!(gallery.title_progress.get(), 1.);
+            assert_eq!(gallery.tail_progress.get(), 1.);
+            gallery.reduced_motion.set(false);
+            settle();
+            ctx.elapsed_millis.set(400);
+            assert_eq!(gallery.tail_progress.get(), 1.);
+        });
     }
 
     #[test]
